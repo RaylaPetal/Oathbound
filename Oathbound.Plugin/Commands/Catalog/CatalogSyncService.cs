@@ -38,7 +38,11 @@ public readonly record struct CatalogImportResult(int Title, int Wardrobe, int G
     public int TotalAdded => Title + Wardrobe + Gesture + Moodles + Restraints + Bundles;
 }
 
-public readonly record struct CatalogSnapshotResult(int Added, int Updated, int Removed, int Duplicates, string? Error);
+/// `Skipped`: older than the catalog already imported, so nothing changed. `From`: the pairing a file was applied to.
+public readonly record struct CatalogSnapshotResult(int Added, int Updated, int Removed, int Duplicates, string? Error, bool Skipped = false)
+{
+    public PairingState? From { get; init; }
+}
 
 /// Builds the sectioned catalog export and splits an imported one back into each category's quick-command list.
 public sealed class CatalogSyncService
@@ -84,14 +88,25 @@ public sealed class CatalogSyncService
     /// Replaces this pair's previously imported entries (adds, updates, removes); manual entries and other pairs'
     /// imports are never touched. Nothing is mutated until every category parses, and Save runs once at the end.
     /// Null when it doesn't apply, and the caller falls back to ParseImport's add-only import.
+    /// A file that names its Sub goes to the pairing with that Sub, whichever is active.
     public CatalogSnapshotResult? TryApplyFileAsPairSnapshot(string exportText, PairingState? pairing)
     {
+        var sections = SplitSections(exportText);
+        if (ReadPreamble(exportText) is { DeviceKeyId: { Length: > 0 } device })
+        {
+            if (config.FindActivePairingWithDevice(device, PairingDirection.OwnerSide) is not { PairIdHash: { Length: > 0 } fromHash } from)
+                return new CatalogSnapshotResult(0, 0, 0, 0, "This file is from a Sub you aren't paired with as their Owner - nothing was imported.");
+            if (sections.Count == 0)
+                return new CatalogSnapshotResult(0, 0, 0, 0, "That file isn't an Oathbound export - nothing was imported.");
+            if (!ValidateRelaySnapshot(sections, out var fileError))
+                return new CatalogSnapshotResult(0, 0, 0, 0, fileError);
+            return ApplyRelaySnapshot(exportText, fromHash) with { From = from };
+        }
         if (pairing is not { Direction: PairingDirection.OwnerSide, PairIdHash: { Length: > 0 } pairIdHash })
             return null;
-        var sections = SplitSections(exportText);
         if (sections.Count == 0 || !ValidateRelaySnapshot(sections, out _))
             return null;
-        return ApplyRelaySnapshot(exportText, pairIdHash);
+        return ApplyRelaySnapshot(exportText, pairIdHash) with { From = pairing };
     }
 
     public CatalogSnapshotResult ApplyRelaySnapshot(string exportText, string sourcePairIdHash)
@@ -105,12 +120,22 @@ public sealed class CatalogSyncService
         if (!ValidateRelaySnapshot(sections, out var validationError))
             return new CatalogSnapshotResult(0, 0, 0, 0, validationError);
 
+        // A file and the mailbox can deliver in either order; the older catalog must not replace the newer one.
+        var pairing = config.Pairings.FirstOrDefault(p => p.Direction == PairingDirection.OwnerSide && p.PairIdHash == sourcePairIdHash);
+        var madeAt = ReadPreamble(exportText)?.CreatedAt ?? 0;
+        if (pairing is not null && madeAt > 0 && madeAt < pairing.LastAppliedCatalogCreatedAt)
+        {
+            Plugin.Log.Information($"Catalog for {pairing.PeerName} is older than the one already imported; kept the newer one.");
+            return new CatalogSnapshotResult(0, 0, 0, 0, null, Skipped: true);
+        }
+
         var quick = config.QuickCommands;
 
-        // This pair's own prior entries are about to be replaced, so they're excluded from the duplicate check.
+        // Only the Owner's own rows count: this pair's prior entries are being replaced, and other Subs' imports are
+        // theirs to keep even when the same command.
         var usedCommandsExcludingThisPair = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var cmd in quick.Titles.Concat(quick.Outfits).Concat(quick.Gestures).Concat(quick.Moodles).Concat(quick.Restraints).Concat(quick.Aliases))
-            if (cmd.SourcePairIdHash != sourcePairIdHash)
+            if (cmd.SourcePairIdHash is null)
                 usedCommandsExcludingThisPair.Add(cmd.Command);
 
         var duplicates = 0;
@@ -126,7 +151,8 @@ public sealed class CatalogSyncService
             ImportAliasLines(wa, newOutfits, usedCommandsExcludingThisPair, ref duplicates);
 
         var newGestures = new List<QuickCommand>();
-        var stagedGestureCatalog = new Dictionary<string, GestureExportEntry>(config.GestureMapping.ImportedPeerCatalog);
+        var oldGestureCatalog = config.GestureMapping.PeerCatalogs.GetValueOrDefault(sourcePairIdHash);
+        var stagedGestureCatalog = new Dictionary<string, GestureExportEntry>(config.GestureMapping.PeerCatalogFor(sourcePairIdHash));
         var gestureCatalogRefreshed = sections.TryGetValue(GestureHeader, out var g);
         if (gestureCatalogRefreshed)
         {
@@ -143,8 +169,8 @@ public sealed class CatalogSyncService
             ImportAliasLines(ma, newMoodles, usedCommandsExcludingThisPair, ref duplicates);
 
         var newRestraints = new List<QuickCommand>();
-        var stagedRestraintCatalog = new Dictionary<string, RestraintCatalogExportEntry>(config.RestraintMapping.ImportedPeerCatalog);
-        stagedRestraintCatalog.Clear();
+        var oldRestraintCatalog = config.RestraintMapping.PeerCatalogs.GetValueOrDefault(sourcePairIdHash);
+        var stagedRestraintCatalog = new Dictionary<string, RestraintCatalogExportEntry>();
         if (sections.TryGetValue(RestraintsHeader, out var r))
             ImportRestraintLines(r, newRestraints, usedCommandsExcludingThisPair, ref duplicates, stagedRestraintCatalog);
         if (sections.TryGetValue(RestraintsAliasesHeader, out var ra))
@@ -161,19 +187,30 @@ public sealed class CatalogSyncService
         var updated = 0;
         var removed = 0;
 
-        var oldTitles = quick.Titles; var oldOutfits = quick.Outfits; var oldGestures = quick.Gestures;
-        var oldMoodles = quick.Moodles; var oldRestraints = quick.Restraints; var oldAliases = quick.Aliases;
-        var oldGestureCatalog = config.GestureMapping.ImportedPeerCatalog;
-        var oldRestraintCatalog = config.RestraintMapping.ImportedPeerCatalog;
-        quick.Titles = ReconcileCategory(oldTitles, newTitles, sourcePairIdHash, ref added, ref updated, ref removed);
-        quick.Outfits = ReconcileCategory(oldOutfits, newOutfits, sourcePairIdHash, ref added, ref updated, ref removed, carryForwardExtra: CarryForwardOutfitLock);
-        quick.Gestures = ReconcileCategory(oldGestures, newGestures, sourcePairIdHash, ref added, ref updated, ref removed, carryForwardExtra: CarryForwardGestureFields);
-        quick.Moodles = ReconcileCategory(oldMoodles, newMoodles, sourcePairIdHash, ref added, ref updated, ref removed);
-        quick.Restraints = ReconcileCategory(oldRestraints, newRestraints, sourcePairIdHash, ref added, ref updated, ref removed, carryForwardExtra: CarryForwardRestraintRules);
-        quick.Aliases = ReconcileCategory(oldAliases, newBundles, sourcePairIdHash, ref added, ref updated, ref removed);
+        // The shown lists when this Sub is active, else its own set; reconciled in place so both cases share one path.
+        var lists = quick.ListsFor(sourcePairIdHash);
+        (List<QuickCommand> Existing, List<QuickCommand> Incoming, Action<QuickCommand, QuickCommand>? Carry)[] categories =
+        [
+            (lists.Titles, newTitles, null),
+            (lists.Outfits, newOutfits, CarryForwardOutfitLock),
+            (lists.Gestures, newGestures, CarryForwardGestureFields),
+            (lists.Moodles, newMoodles, null),
+            (lists.Restraints, newRestraints, CarryForwardRestraintRules),
+            (lists.Aliases, newBundles, null),
+        ];
+        var before = categories.Select(c => c.Existing.ToList()).ToList();
+        foreach (var (existing, incoming, carry) in categories)
+        {
+            var reconciled = ReconcileCategory(existing, incoming, sourcePairIdHash, ref added, ref updated, ref removed, carryForwardExtra: carry);
+            existing.Clear();
+            existing.AddRange(reconciled);
+        }
         if (gestureCatalogRefreshed)
-            config.GestureMapping.ImportedPeerCatalog = stagedGestureCatalog;
-        config.RestraintMapping.ImportedPeerCatalog = stagedRestraintCatalog;
+            config.GestureMapping.PeerCatalogs[sourcePairIdHash] = stagedGestureCatalog;
+        config.RestraintMapping.PeerCatalogs[sourcePairIdHash] = stagedRestraintCatalog;
+        var previousMadeAt = pairing?.LastAppliedCatalogCreatedAt ?? 0;
+        if (pairing is not null && madeAt > previousMadeAt)
+            pairing.LastAppliedCatalogCreatedAt = madeAt;
 
         try
         {
@@ -182,15 +219,71 @@ public sealed class CatalogSyncService
         }
         catch (Exception ex)
         {
-            quick.Titles = oldTitles; quick.Outfits = oldOutfits; quick.Gestures = oldGestures;
-            quick.Moodles = oldMoodles; quick.Restraints = oldRestraints; quick.Aliases = oldAliases;
-            config.GestureMapping.ImportedPeerCatalog = oldGestureCatalog;
-            config.RestraintMapping.ImportedPeerCatalog = oldRestraintCatalog;
+            for (var i = 0; i < categories.Length; i++)
+            {
+                categories[i].Existing.Clear();
+                categories[i].Existing.AddRange(before[i]);
+            }
+            Restore(config.GestureMapping.PeerCatalogs, sourcePairIdHash, oldGestureCatalog);
+            Restore(config.RestraintMapping.PeerCatalogs, sourcePairIdHash, oldRestraintCatalog);
+            if (pairing is not null)
+                pairing.LastAppliedCatalogCreatedAt = previousMadeAt;
             return new CatalogSnapshotResult(0, 0, 0, duplicates, $"Could not save the imported snapshot: {ex.Message}");
         }
         // Only once saved, so a failed save that puts the old list back still finds its pictures.
-        UI.ImageTile.DeleteUnusedShared(quick.Restraints.Select(c => c.SharedImageFile));
+        UI.ImageTile.DeleteUnusedShared(quick.AllRows(l => l.Restraints).Select(c => c.SharedImageFile));
         return new CatalogSnapshotResult(added, updated, removed, duplicates, null);
+    }
+
+    private static void Restore<T>(Dictionary<string, Dictionary<string, T>> catalogs, string key, Dictionary<string, T>? old)
+    {
+        if (old is null)
+            catalogs.Remove(key);
+        else
+            catalogs[key] = old;
+    }
+
+    /// The line before the first section: which Sub install made the export and when its content last changed.
+    /// Older versions skip it, since nothing before a known header is read.
+    private const string PreamblePrefix = "#OATHBOUND-EXPORT-V1|";
+
+    private sealed record ExportPreamble(string? DeviceKeyId, long CreatedAt);
+
+    private static ExportPreamble? ReadPreamble(string text)
+    {
+        foreach (var raw in text.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0)
+                continue;
+            if (!line.StartsWith(PreamblePrefix, StringComparison.Ordinal))
+                return null;
+            try
+            {
+                var json = Encoding.UTF8.GetString(Convert.FromBase64String(line[PreamblePrefix.Length..]));
+                return JsonSerializer.Deserialize<ExportPreamble>(json);
+            }
+            catch (Exception ex) when (ex is FormatException or JsonException)
+            {
+                return null;
+            }
+        }
+        return null;
+    }
+
+    /// The time only moves when the content does, so an unchanged catalog keeps the same text and digest (the Sub
+    /// republishes on a digest change). File and mailbox exports differ in how pictures travel, so each has its own.
+    private string Preamble(string body, PictureMode pictures)
+    {
+        var digest = Relay.RelayCrypto.Sha256Hex(Encoding.UTF8.GetBytes(body));
+        var key = pictures.ToString();
+        if (!config.CatalogContentStamps.TryGetValue(key, out var stamp) || stamp.Digest != digest)
+        {
+            config.CatalogContentStamps[key] = stamp = new CatalogContentStamp { Digest = digest, ChangedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
+            config.SaveDisplayState();
+        }
+        var preamble = new ExportPreamble(config.DeviceIdentity.DeviceKeyId, stamp.ChangedAt);
+        return PreamblePrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(preamble))) + "\n";
     }
 
     private static void CarryForwardGestureFields(QuickCommand from, QuickCommand to)
@@ -312,7 +405,8 @@ public sealed class CatalogSyncService
         AppendSection(sb, RestraintsHeader, restraints.ExportEntries(pictures));
         AppendSection(sb, RestraintsAliasesHeader, ExportCategoryAliasEntries(CustomTriggerActionKind.Restraint, RestraintWordEntries()).Select(EncodeAliasEntry));
         AppendSection(sb, BundlesHeader, ExportBundleEntries().Select(EncodeAliasEntry));
-        return sb.ToString();
+        var body = sb.ToString();
+        return Preamble(body, pictures) + body;
     }
 
     /// `nothingToShare`: nothing scanned yet and no entries at all - a fresh install's empty catalog, which must not go
@@ -439,8 +533,10 @@ public sealed class CatalogSyncService
         var stagedMoodles = CloneQuickList(quick.Moodles);
         var stagedRestraints = CloneQuickList(quick.Restraints);
         var stagedAliases = CloneQuickList(quick.Aliases);
-        var stagedGestureCatalog = new Dictionary<string, GestureExportEntry>(config.GestureMapping.ImportedPeerCatalog);
-        var stagedRestraintCatalog = new Dictionary<string, RestraintCatalogExportEntry>(config.RestraintMapping.ImportedPeerCatalog);
+        // Add-only imports aren't tied to a pairing; their catalog goes with whichever Sub's lists are shown.
+        var catalogKey = quick.ShownPairIdHash ?? "";
+        var stagedGestureCatalog = new Dictionary<string, GestureExportEntry>(config.GestureMapping.PeerCatalogFor(catalogKey));
+        var stagedRestraintCatalog = new Dictionary<string, RestraintCatalogExportEntry>(config.RestraintMapping.PeerCatalogFor(catalogKey));
 
         // Seeded from every saved command, and grown as categories import, so duplicates are caught across categories and within this file.
         var usedCommands = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -507,8 +603,8 @@ public sealed class CatalogSyncService
         {
             var oldTitles = quick.Titles; var oldOutfits = quick.Outfits; var oldGestures = quick.Gestures;
             var oldMoodles = quick.Moodles; var oldRestraints = quick.Restraints; var oldAliases = quick.Aliases;
-            var oldGestureCatalog = config.GestureMapping.ImportedPeerCatalog;
-            var oldRestraintCatalog = config.RestraintMapping.ImportedPeerCatalog;
+            var oldGestureCatalog = config.GestureMapping.PeerCatalogs.GetValueOrDefault(catalogKey);
+            var oldRestraintCatalog = config.RestraintMapping.PeerCatalogs.GetValueOrDefault(catalogKey);
             quick.Titles = stagedTitles;
             quick.Outfits = stagedOutfits;
             quick.Gestures = stagedGestures;
@@ -516,8 +612,8 @@ public sealed class CatalogSyncService
             quick.Restraints = stagedRestraints;
             quick.Aliases = stagedAliases;
             if (gestureCatalogRefreshed)
-                config.GestureMapping.ImportedPeerCatalog = stagedGestureCatalog;
-            config.RestraintMapping.ImportedPeerCatalog = stagedRestraintCatalog;
+                config.GestureMapping.PeerCatalogs[catalogKey] = stagedGestureCatalog;
+            config.RestraintMapping.PeerCatalogs[catalogKey] = stagedRestraintCatalog;
             try
             {
                 catalogStore.Save(config);
@@ -527,11 +623,11 @@ public sealed class CatalogSyncService
             {
                 quick.Titles = oldTitles; quick.Outfits = oldOutfits; quick.Gestures = oldGestures;
                 quick.Moodles = oldMoodles; quick.Restraints = oldRestraints; quick.Aliases = oldAliases;
-                config.GestureMapping.ImportedPeerCatalog = oldGestureCatalog;
-                config.RestraintMapping.ImportedPeerCatalog = oldRestraintCatalog;
+                Restore(config.GestureMapping.PeerCatalogs, catalogKey, oldGestureCatalog);
+                Restore(config.RestraintMapping.PeerCatalogs, catalogKey, oldRestraintCatalog);
                 return new CatalogImportResult(0, 0, 0, 0, 0, 0, duplicates, $"Import could not be saved: {ex.Message}");
             }
-            UI.ImageTile.DeleteUnusedShared(quick.Restraints.Select(c => c.SharedImageFile));
+            UI.ImageTile.DeleteUnusedShared(quick.AllRows(l => l.Restraints).Select(c => c.SharedImageFile));
         }
 
         return new CatalogImportResult(titleAdded, wardrobeAdded, gestureAdded, moodlesAdded, restraintsAdded, bundlesAdded, duplicates, null);
@@ -703,17 +799,21 @@ public sealed class CatalogSyncService
         return added;
     }
 
-    private int ImportGestureLines(IEnumerable<string> lines, List<QuickCommand> target, HashSet<string> usedCommands, ref int duplicates, Dictionary<string, GestureExportEntry>? importedCatalog = null)
+    /// Two passes: a selector needs the whole catalog to know whether its label collides with a later entry's.
+    private int ImportGestureLines(IEnumerable<string> lines, List<QuickCommand> target, HashSet<string> usedCommands, ref int duplicates, Dictionary<string, GestureExportEntry> importedCatalog)
     {
-        importedCatalog ??= config.GestureMapping.ImportedPeerCatalog;
         var added = 0;
+        var parsed = new List<GestureExportEntry>();
         foreach (var line in lines)
         {
             if (!GestureCommand.TryParseExport(line, out var entry) || entry is null)
                 continue;
-
             importedCatalog[entry.Id] = entry;
+            parsed.Add(entry);
+        }
 
+        foreach (var entry in parsed)
+        {
             // Triggerless entries are only for restraint selection; there's nothing for Gesture to play.
             if (entry.Trigger is null)
                 continue;

@@ -47,8 +47,16 @@ public sealed partial class ModuleWindow : Window, IDisposable
 
     public override void PostDraw() => Theme.PopWindowStyle();
 
+    private int shownImportsVersion;
+
     public override void Draw()
     {
+        // Switching the active Sub moves rows in the lists, so an edit's list position no longer holds.
+        if (plugin.Configuration.QuickCommands.ShownVersion != shownImportsVersion)
+        {
+            shownImportsVersion = plugin.Configuration.QuickCommands.ShownVersion;
+            CancelQuickCommandEdit();
+        }
         // Title-bar buttons aren't ImGui items, so the ? button's area is reported by position.
         var windowPos = ImGui.GetWindowPos();
         var titleBarHeight = ImGui.GetFrameHeight();
@@ -89,7 +97,11 @@ public sealed partial class ModuleWindow : Window, IDisposable
                 else DrawWardrobeModule();
                 break;
             case "animation":
-                if (isOwner) DrawGestureQuickSection(canSend);
+                if (isOwner)
+                {
+                    DrawGestureQuickSection(canSend);
+                    DrawStaleAnimationReferences();
+                }
                 else DrawGestureModule();
                 break;
             case "moodles":
@@ -97,7 +109,11 @@ public sealed partial class ModuleWindow : Window, IDisposable
                 else DrawMoodlesModule();
                 break;
             case "restraints":
-                if (isOwner) DrawRestraintQuickSection(canSend);
+                if (isOwner)
+                {
+                    DrawRestraintQuickSection(canSend);
+                    DrawStaleRestraintReferences();
+                }
                 else DrawRestraintsModule();
                 break;
             case "toycontrol":
@@ -223,7 +239,7 @@ public sealed partial class ModuleWindow : Window, IDisposable
             onRemoved?.Invoke(cmd);
         }
         if (ReferenceEquals(list, plugin.Configuration.QuickCommands.Restraints))
-            ImageTile.DeleteUnusedShared(list.Select(c => c.SharedImageFile));
+            ImageTile.DeleteUnusedShared(plugin.Configuration.QuickCommands.AllRows(l => l.Restraints).Select(c => c.SharedImageFile));
         CancelQuickCommandEdit();
         listDetail.Deleted();
         plugin.Configuration.Save();

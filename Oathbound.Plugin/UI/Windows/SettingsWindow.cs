@@ -14,7 +14,7 @@ using Dalamud.Interface.Windowing;
 
 namespace Oathbound.Plugin.UI;
 
-public enum SettingsTab { Identity, Characters, Permissions, Tos }
+public enum SettingsTab { Identity, Characters, Permissions, Tos, Diagnostics }
 
 /// Role, pairing, trigger phrase, permissions and acknowledgements. Visible regardless of Role.
 public class SettingsWindow : Window, IDisposable
@@ -185,7 +185,60 @@ public class SettingsWindow : Window, IDisposable
             ImGui.EndTabItem();
         }
 
+        if (ImGui.BeginTabItem("Diagnostics", TabFlags(requested, SettingsTab.Diagnostics)))
+        {
+            using (Section.Begin("diagnosticsCard"))
+                DrawDiagnosticsCard();
+            ImGui.EndTabItem();
+        }
+
         ImGui.EndTabBar();
+    }
+
+    private bool diagnosticsProblemsOnly;
+    private long diagnosticsCopiedAt;
+
+    private void DrawDiagnosticsCard()
+    {
+        IconGlyph.Text(FontAwesomeIcon.Stethoscope, "Recent events");
+        IconGlyph.HelpMarker("What Oathbound did this session, newest first. Nothing here is sent anywhere.");
+
+        var entries = Diagnostics.DiagnosticsLog.Snapshot();
+        if (ImGui.Button("Copy report"))
+        {
+            ImGui.SetClipboardText(Diagnostics.DiagnosticsReport.Build(plugin, entries));
+            diagnosticsCopiedAt = Environment.TickCount64;
+        }
+        ImGui.SameLine();
+        ImGui.Checkbox("Problems only", ref diagnosticsProblemsOnly);
+        if (diagnosticsCopiedAt != 0 && Environment.TickCount64 - diagnosticsCopiedAt < TestResultDisplayMs)
+            Status.Line(StatusKind.Ok, "Copied. Paste it to the developer wherever you're talking with them.");
+        IconGlyph.WrappedDisabled("The report holds your plugin and Dalamud versions, which plugins Oathbound found, your role, how many " +
+            "pairings you have, and these events. Your and your partners' character names and worlds, codes and ids are " +
+            "replaced. Mod and animation names stay. Look it over before sending, in case it mentions anyone else.");
+
+        var shown = diagnosticsProblemsOnly
+            ? entries.Where(e => e.Level >= Serilog.Events.LogEventLevel.Warning).ToList()
+            : entries.ToList();
+        if (shown.Count == 0)
+        {
+            IconGlyph.WrappedDisabled(diagnosticsProblemsOnly ? "No warnings or errors this session." : "Nothing logged yet this session.");
+            return;
+        }
+
+        using var child = ImRaii.Child("diagnosticsEvents", new Vector2(0, Layout.Scaled(360f)), true);
+        foreach (var entry in shown)
+        {
+            var color = entry.Level switch
+            {
+                >= Serilog.Events.LogEventLevel.Error => Theme.Error,
+                Serilog.Events.LogEventLevel.Warning => Theme.Caution,
+                _ => Theme.Muted,
+            };
+            ImGui.TextColored(color, $"{entry.Utc.ToLocalTime():HH:mm:ss} {Diagnostics.DiagnosticsReport.Short(entry.Level)}");
+            ImGui.SameLine();
+            ImGui.TextWrapped(entry.Message);
+        }
     }
 
     private void DrawIdentityCard(PluginConfig config)

@@ -44,6 +44,7 @@ public sealed class PenumbraIpc : IDisposable
     private readonly GetCurrentModSettings getCurrentModSettings = new(Plugin.PluginInterface);
     private readonly GetCurrentModSettingsWithTemp getCurrentModSettingsWithTemp = new(Plugin.PluginInterface);
     private readonly SetTemporaryModSettings setTemporaryModSettings = new(Plugin.PluginInterface);
+    private readonly GetAvailableModSettings getAvailableModSettings = new(Plugin.PluginInterface);
     private readonly RemoveTemporaryModSettings removeTemporaryModSettings = new(Plugin.PluginInterface);
     private readonly RedrawObject redrawObject = new(Plugin.PluginInterface);
 
@@ -111,24 +112,39 @@ public sealed class PenumbraIpc : IDisposable
                 return false;
             var (enabled, priority, current, _, temporary) = s;
             return temporary && enabled && priority == ClaimPriority
-                && selections.All(group => current.TryGetValue(group.Key, out var options) && options.ToHashSet().SetEquals(group.Value));
+                // An empty group may have been left out for its default (WithoutEmptySingleGroups).
+                && selections.All(group => group.Value.Count == 0
+                    || current.TryGetValue(group.Key, out var options) && options.ToHashSet().SetEquals(group.Value));
         }
         catch { return false; }
     }
 
-    public bool TrySetTemporarySettings(Guid collection, string directory, IReadOnlyDictionary<string, IReadOnlyList<string>> selections)
+    public PenumbraApiEc SetTemporarySettings(Guid collection, string directory, IReadOnlyDictionary<string, IReadOnlyList<string>> selections)
     {
         try
         {
-            var ec = setTemporaryModSettings.Invoke(collection, directory, false, true, ClaimPriority, selections, Source, LockKey);
+            var ec = setTemporaryModSettings.Invoke(collection, directory, false, true, ClaimPriority, WithoutEmptySingleGroups(directory, selections), Source, LockKey);
             if (ec != PenumbraApiEc.Success)
-            {
                 Plugin.Log.Warning($"Penumbra: failed to apply temporary settings for mod \"{directory}\": {ec}.");
-                return false;
-            }
-            return true;
+            return ec;
         }
-        catch (Exception ex) { Plugin.Log.Error(ex, "Failed to apply temporary gesture mod settings."); return false; }
+        catch (Exception ex) { Plugin.Log.Error(ex, "Failed to apply temporary gesture mod settings."); return PenumbraApiEc.UnknownError; }
+    }
+
+    /// Penumbra rejects a single-choice group given no option (OptionMissing) but gives a group that's left out its
+    /// default. An unconfigured mod's scan, and Reactions saved from it, carry such empty groups.
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> WithoutEmptySingleGroups(string directory, IReadOnlyDictionary<string, IReadOnlyList<string>> selections)
+    {
+        if (selections.Values.All(options => options.Count > 0))
+            return selections;
+        IReadOnlyDictionary<string, (string[], GroupType)>? groups;
+        try { groups = getAvailableModSettings.Invoke(directory); }
+        catch { return selections; }
+        if (groups is null)
+            return selections;
+        // Penumbra matches group names ignoring case.
+        var single = new HashSet<string>(groups.Where(g => g.Value.Item2 == GroupType.Single).Select(g => g.Key), StringComparer.OrdinalIgnoreCase);
+        return selections.Where(s => s.Value.Count > 0 || !single.Contains(s.Key)).ToDictionary(s => s.Key, s => s.Value);
     }
     public bool TryRemoveTemporarySettings(Guid collection, string directory)
     {

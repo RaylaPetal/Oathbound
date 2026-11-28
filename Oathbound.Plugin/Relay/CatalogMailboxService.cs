@@ -432,8 +432,10 @@ public sealed class CatalogMailboxService
             pairing.LastAcceptedCatalogSyncUnixSeconds = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             pairing.LastSyncFailure = null;
             pairing.CatalogDelivery.LastFailureCode = null;
-            LastAutoImport = (pairing.Id, imported);
-            Plugin.Log.Debug($"Catalog mailbox for {pairing.PeerName}: snapshot #{snapshotId} imported.");
+            // A skipped (older) catalog still counts as delivered, so the Sub doesn't send it again.
+            if (!imported.Skipped)
+                LastAutoImport = (pairing.Id, imported);
+            Plugin.Log.Debug($"Catalog mailbox for {pairing.PeerName}: snapshot #{snapshotId} {(imported.Skipped ? "skipped (older than the one imported)" : "imported")}.");
         }
         else
         {

@@ -31,9 +31,9 @@ public sealed class CatalogStore
         var data = new CatalogStoreData
         {
             GestureLocal = config.GestureMapping.LocalCatalog,
-            GesturePeer = config.GestureMapping.ImportedPeerCatalog,
+            GesturePeers = config.GestureMapping.PeerCatalogs,
             RestraintLocal = config.RestraintMapping.LocalCatalog,
-            RestraintPeer = config.RestraintMapping.ImportedPeerCatalog,
+            RestraintPeers = config.RestraintMapping.PeerCatalogs,
             MoodlesLocal = config.MoodlesMapping.LocalCatalog,
         };
 
@@ -64,9 +64,14 @@ public sealed class CatalogStore
         }
 
         config.GestureMapping.LocalCatalog = data.GestureLocal;
-        config.GestureMapping.ImportedPeerCatalog = data.GesturePeer;
         config.RestraintMapping.LocalCatalog = data.RestraintLocal;
-        config.RestraintMapping.ImportedPeerCatalog = data.RestraintPeer;
+        if (data.GesturePeers is not null || data.RestraintPeers is not null)
+        {
+            config.GestureMapping.PeerCatalogs = data.GesturePeers ?? new();
+            config.RestraintMapping.PeerCatalogs = data.RestraintPeers ?? new();
+        }
+        else
+            AssignSharedPeerCatalogs(config, data.GesturePeer, data.RestraintPeer);
         config.MoodlesMapping.LocalCatalog = data.MoodlesLocal;
     }
 
@@ -76,12 +81,37 @@ public sealed class CatalogStore
         var restraint = config.RestraintMapping;
         var moodles = config.MoodlesMapping;
         if (gesture.LegacyLocalCatalog is { } gl) gesture.LocalCatalog = gl;
-        if (gesture.LegacyImportedPeerCatalog is { } gp) gesture.ImportedPeerCatalog = gp;
         if (restraint.LegacyLocalCatalog is { } rl) restraint.LocalCatalog = rl;
-        if (restraint.LegacyImportedPeerCatalog is { } rp) restraint.ImportedPeerCatalog = rp;
+        AssignSharedPeerCatalogs(config, gesture.LegacyImportedPeerCatalog, restraint.LegacyImportedPeerCatalog);
         if (moodles.LegacyLocalCatalog is { } ml) moodles.LocalCatalog = ml;
 
         Save(config);
+    }
+
+    /// Earlier versions kept one imported catalog for every Sub. It goes to each Owner pairing whose imported rows use
+    /// it, or to the active one when none do; each Sub's next import then replaces its own copy.
+    private static void AssignSharedPeerCatalogs(PluginConfig config, Dictionary<string, GestureExportEntry>? gestures,
+        Dictionary<string, RestraintCatalogExportEntry>? restraints)
+    {
+        if (gestures is not { Count: > 0 } && restraints is not { Count: > 0 })
+            return;
+        gestures ??= new();
+        restraints ??= new();
+        var quick = config.QuickCommands;
+        var owners = config.Pairings.Where(p => p.Direction == PairingDirection.OwnerSide && p.PairIdHash is { Length: > 0 })
+            .Select(p => p.PairIdHash!).Distinct().ToList();
+        var users = owners.Where(hash =>
+            quick.AllRows(l => l.Gestures).Any(c => c.SourcePairIdHash == hash && c.Target is { } t && gestures.ContainsKey(t)) ||
+            quick.AllRows(l => l.Restraints).Any(c => c.SourcePairIdHash == hash &&
+                (c.RestraintCatalogId is { } id && restraints.ContainsKey(id) ||
+                 c.RestraintRules?.Any(r => r.AnimationId is { } a && gestures.ContainsKey(a)) == true))).ToList();
+        if (users.Count == 0)
+            users.Add(config.ActiveOwnerPairIdHash ?? "");
+        foreach (var hash in users)
+        {
+            config.GestureMapping.PeerCatalogs[hash] = new Dictionary<string, GestureExportEntry>(gestures);
+            config.RestraintMapping.PeerCatalogs[hash] = new Dictionary<string, RestraintCatalogExportEntry>(restraints);
+        }
     }
 
     /// The inline copies are only a migration source; with catalogs.json present they're stale and just held memory.
@@ -101,9 +131,12 @@ public sealed class CatalogStore
     private sealed class CatalogStoreData
     {
         public Dictionary<string, GestureCatalogEntry> GestureLocal { get; set; } = new();
-        public Dictionary<string, GestureExportEntry> GesturePeer { get; set; } = new();
+        /// Read only, from a file written before catalogs were kept per Sub.
+        public Dictionary<string, GestureExportEntry>? GesturePeer { get; set; }
+        public Dictionary<string, Dictionary<string, GestureExportEntry>>? GesturePeers { get; set; }
         public Dictionary<string, RestraintCatalogEntry> RestraintLocal { get; set; } = new();
-        public Dictionary<string, RestraintCatalogExportEntry> RestraintPeer { get; set; } = new();
+        public Dictionary<string, RestraintCatalogExportEntry>? RestraintPeer { get; set; }
+        public Dictionary<string, Dictionary<string, RestraintCatalogExportEntry>>? RestraintPeers { get; set; }
         public Dictionary<string, MoodlesStatusEntry> MoodlesLocal { get; set; } = new();
     }
 }

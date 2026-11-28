@@ -80,7 +80,7 @@ public sealed partial class ModuleWindow
     private bool BoundAnimationsConfigured(RestraintRuleEditState edit, bool rulesOnly = false)
     {
         bool Contains(string id) => ResolveOwnerModeView()
-            ? plugin.Configuration.GestureMapping.ImportedPeerCatalog.ContainsKey(id)
+            ? plugin.Configuration.PeerGestureCatalog.ContainsKey(id)
             : plugin.Configuration.GestureMapping.LocalCatalog.ContainsKey(id);
         bool Valid(bool enabled, string? id) => !enabled || id is not null && Contains(id);
         bool ValidCuff(bool enabled, string? id) => rulesOnly && id is null || Valid(enabled, id);
@@ -245,7 +245,7 @@ public sealed partial class ModuleWindow
     {
         var ownerMode = ResolveOwnerModeView();
         var localCatalog = plugin.Configuration.GestureMapping.LocalCatalog;
-        var peerCatalog = plugin.Configuration.GestureMapping.ImportedPeerCatalog;
+        var peerCatalog = plugin.Configuration.PeerGestureCatalog;
         string? chosenLabel = null;
         var chosenMode = "";
         var stale = false;
@@ -410,8 +410,8 @@ public sealed partial class ModuleWindow
         string? LabelFor(string? id)
         {
             if (id is null) return null;
-            if (ResolveOwnerModeView() && plugin.Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(id, out var peer))
-                return CommandSelector.GestureSelector(peer, plugin.Configuration.GestureMapping.ImportedPeerCatalog.Values);
+            if (ResolveOwnerModeView() && plugin.Configuration.PeerGestureCatalog.TryGetValue(id, out var peer))
+                return CommandSelector.GestureSelector(peer, plugin.Configuration.PeerGestureCatalog.Values);
             return plugin.Configuration.GestureMapping.LocalCatalog.TryGetValue(id, out var local)
                 ? CommandSelector.GestureLabel(local.ModName, local.GroupName, local.AnimationName, local.Trigger) : null;
         }

@@ -237,7 +237,7 @@ public sealed partial class ModuleWindow
                     source.TitleGlow = editingQuickTitleHasGlow ? editingQuickTitleGlow : null;
                 }
                 if (editingQuickCategory == QuickEditCategory.Gesture && draftTarget is not null &&
-                    plugin.Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(draftTarget, out var gesture))
+                    plugin.Configuration.PeerGestureCatalog.TryGetValue(draftTarget, out var gesture))
                 {
                     source.GestureModName = gesture.ModName;
                     source.GestureGroupName = gesture.GroupName;
@@ -255,10 +255,10 @@ public sealed partial class ModuleWindow
 
     private void DrawQuickGestureTargetPicker()
     {
-        var catalog = plugin.Configuration.GestureMapping.ImportedPeerCatalog.Values
+        var catalog = plugin.Configuration.PeerGestureCatalog.Values
             .OrderBy(g => g.ModName, StringComparer.OrdinalIgnoreCase)
             .ThenBy(g => g.GroupOrder).ThenBy(g => g.OptionOrder).ToList();
-        var preview = plugin.Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(editingQuickTarget, out var selected)
+        var preview = plugin.Configuration.PeerGestureCatalog.TryGetValue(editingQuickTarget, out var selected)
             ? CommandSelector.GestureSelector(selected, catalog)
             : "Choose an imported animation...";
         ImGui.SetNextItemWidth(-1);
@@ -288,8 +288,8 @@ public sealed partial class ModuleWindow
             // The lock control on the send row owns lock vs wear; editing the name keeps it.
             QuickEditCategory.Outfit when target.Length > 0 =>
                 ($"outfit {(source.Command.StartsWith("outfit wear ", StringComparison.OrdinalIgnoreCase) ? "wear" : "lock")} {target}", target),
-            QuickEditCategory.Gesture when plugin.Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(target, out var entry) =>
-                ($"gesture {CommandSelector.Quote(CommandSelector.GestureSelector(entry, plugin.Configuration.GestureMapping.ImportedPeerCatalog.Values))}", entry.Id),
+            QuickEditCategory.Gesture when plugin.Configuration.PeerGestureCatalog.TryGetValue(target, out var entry) =>
+                ($"gesture {CommandSelector.Quote(CommandSelector.GestureSelector(entry, plugin.Configuration.PeerGestureCatalog.Values))}", entry.Id),
             QuickEditCategory.Follow when target.Length > 0 => (target, null),
             QuickEditCategory.Moodle when target.Length > 0 =>
                 ($"moodle apply {CommandSelector.Quote(target)}", target),

@@ -505,8 +505,10 @@ public sealed partial class ModuleWindow
                     // Paired with this Sub: re-importing their file replaces what they shared before, like a relay refresh.
                     if (plugin.CatalogSyncService.TryApplyFileAsPairSnapshot(text, plugin.Configuration.ActivePairing) is { } shared)
                     {
+                        var whose = shared.From?.PeerName is { } peer ? $"{peer}'s" : "your Sub's";
                         importResult = shared.Error is { } sharedError ? StatusMessage.Error(sharedError)
-                            : StatusMessage.Ok($"Updated from your Sub's file: {shared.Added} added, {shared.Updated} updated, {shared.Removed} removed. Your own commands were left as they were.");
+                            : shared.Skipped ? StatusMessage.Ok($"Nothing changed - you already have a newer catalog from {whose[..^2]} than this file.")
+                            : StatusMessage.Ok($"Updated from {whose} file: {shared.Added} added, {shared.Updated} updated, {shared.Removed} removed. Your own commands were left as they were.");
                         resetImportsResult = null;
                         return;
                     }
@@ -536,8 +538,9 @@ public sealed partial class ModuleWindow
             RemoveImportedEntries(quick.Moodles);
             RemoveImportedEntries(quick.Restraints);
             quick.Aliases.Clear();
-            plugin.Configuration.GestureMapping.ImportedPeerCatalog.Clear();
-            plugin.Configuration.RestraintMapping.ImportedPeerCatalog.Clear();
+            // Only the shown Sub's: the others' imports aren't in these lists.
+            plugin.Configuration.GestureMapping.PeerCatalogs.Remove(quick.ShownPairIdHash ?? "");
+            plugin.Configuration.RestraintMapping.PeerCatalogs.Remove(quick.ShownPairIdHash ?? "");
             plugin.CatalogStore.Save(plugin.Configuration);
             plugin.Configuration.Save();
             ownerRestraintDraft = null;

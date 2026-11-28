@@ -131,6 +131,8 @@ public sealed partial class ModuleWindow
         ImGui.TextColored(Theme.AccentHover, entry.AnimationName);
         if (entry.GroupName.Length > 0)
             ImGui.TextDisabled(entry.GroupName);
+        if (entry.Unplayable is { } why)
+            Status.Line(StatusKind.Caution, $"Can't be played or shared: {why}");
         ImGui.TextUnformatted($"Plays: {entry.Trigger.DisplayName}");
         if (entry.Trigger.Label != entry.Trigger.DisplayName)
             ImGui.TextDisabled(entry.Trigger.Label);
@@ -271,7 +273,7 @@ public sealed partial class ModuleWindow
     /// Null for manual or renamed entries. Also used by SubControlWindow.
     internal static GestureExportEntry? AutoLabeledGesture(PluginConfig config, QuickCommand cmd) =>
         cmd.Target is { } target &&
-        config.GestureMapping.ImportedPeerCatalog.TryGetValue(target, out var entry) &&
+        config.PeerGestureCatalog.TryGetValue(target, out var entry) &&
         entry.Trigger is not null && cmd.Label == entry.DisplayLabel
             ? entry
             : null;

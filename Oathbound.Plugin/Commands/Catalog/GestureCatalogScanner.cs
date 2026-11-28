@@ -16,7 +16,11 @@ public readonly record struct GestureScanResult(int TotalMods, IReadOnlyList<Ges
 public readonly record struct PenumbraOptionScanResult(int TotalMods, IReadOnlyList<PenumbraOptionScanEntry> Entries, string? Error = null);
 public sealed record PenumbraOptionScanEntry(string Id, string ModDirectory, string ModName, string GroupName,
     string OptionName, int GroupOrder, int OptionOrder, Dictionary<string, List<string>> GroupSelections,
-    bool ModEnabled, IReadOnlyList<string> Paths);
+    bool ModEnabled, IReadOnlyList<string> Paths)
+{
+    /// An earlier group in the mod has the same name; Penumbra resolves groups by name, so this one can't be set.
+    public bool ShadowedGroup { get; init; }
+}
 /// ChangedItemIds is what the mod offers with the saved choices; ItemNames gives each one its piece name.
 public sealed record PenumbraModScanEntry(string Id, string ModDirectory, string ModName,
     Dictionary<string, List<string>> SavedSelections, bool ModEnabled, IReadOnlySet<uint> ChangedItemIds,
@@ -54,6 +58,7 @@ public sealed class GestureCatalogScanner(PenumbraIpc ipc, PluginConfig config)
                     ModEnabled = option.ModEnabled, GroupOrder = option.GroupOrder, OptionOrder = option.OptionOrder,
                     TriggerOrder = triggerOrder,
                     IdlePose = triggers[triggerOrder] is null ? standingIdle : null,
+                    Unplayable = option.ShadowedGroup ? ShadowedGroupReason : null,
                 };
                 entry.Id = StableId(entry);
                 entries.Add(entry);
@@ -105,24 +110,37 @@ public sealed class GestureCatalogScanner(PenumbraIpc ipc, PluginConfig config)
         return (mods.Count, entries, null);
     }
 
+    public const string ShadowedGroupReason =
+        "Another group in this mod has the same name, and Penumbra can only reach the first one. Rename this group in Penumbra and rescan.";
+
     public static IReadOnlyList<PenumbraOptionScanEntry> ScanManifest(string modPath, string directory,
         string modName, bool enabled, Dictionary<string, List<string>>? current)
     {
         var entries = new List<PenumbraOptionScanEntry>();
         var groups = ReadGroups(modPath, modName, current);
+        // Penumbra matches group names ignoring case and takes the first.
+        var firstWithName = new Dictionary<string, Group>(StringComparer.OrdinalIgnoreCase);
+        foreach (var g in groups.Where(g => !g.Implicit))
+            firstWithName.TryAdd(g.Name, g);
             for (var groupOrder = 0; groupOrder < groups.Count; groupOrder++)
             {
                 var group = groups[groupOrder];
+                var shadowed = !group.Implicit && !ReferenceEquals(firstWithName[group.Name], group);
                 for (var optionOrder = 0; optionOrder < group.Options.Count; optionOrder++)
                 {
                     var option = group.Options[optionOrder];
                     // Not ToDictionary: groups can share a display name. Last one wins instead of crashing the scan.
                     var selections = new Dictionary<string, List<string>>();
                     foreach (var g in groups.Where(g => !g.Implicit))
-                        selections[g.Name] = g == group ? SelectionFor(g, option.Name) : g.Selected.ToList();
+                    {
+                        var chosen = g == group ? SelectionFor(g, option.Name) : g.Selected.ToList();
+                        // Penumbra rejects an empty single-choice group; left out, it takes its default.
+                        if (chosen.Count > 0 || g.Multi)
+                            selections[g.Name] = chosen;
+                    }
                     entries.Add(new PenumbraOptionScanEntry(StableOptionId(directory, group.Name, option.Name),
                         directory, modName, group.Name, option.Name, groupOrder, optionOrder, selections, enabled,
-                        option.Paths.ToList()));
+                        option.Paths.ToList()) { ShadowedGroup = shadowed });
                 }
             }
         return entries;

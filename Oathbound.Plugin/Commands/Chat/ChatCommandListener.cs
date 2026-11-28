@@ -624,7 +624,7 @@ public sealed class ChatCommandListener : IDisposable
             GestureCommand.ApplyStatus.Ambiguous => LocalTestResult.Fail($"Gesture \"{name}\" matches more than one animation; choose a more specific selector.", $"tried to make you play {name} - it matches more than one of your animations", code: RefusalCode.Failed),
             GestureCommand.ApplyStatus.Malformed => NotUnderstood($"Gesture selector \"{name}\" is malformed."),
             GestureCommand.ApplyStatus.CollectionUnavailable => LocalTestResult.Fail("Gesture failed because the Sub's effective Penumbra collection is unavailable.", $"tried to make you play {name} - your Penumbra collection isn't available", code: RefusalCode.Unavailable),
-            GestureCommand.ApplyStatus.TemporarySettingsFailed => LocalTestResult.Fail($"Gesture \"{result.DisplayName ?? name}\" failed while applying temporary Penumbra settings.", $"tried to make you play {result.DisplayName ?? name}, but Penumbra couldn't apply it", code: FailedOr(DependencyId.Penumbra)),
+            GestureCommand.ApplyStatus.TemporarySettingsFailed => LocalTestResult.Fail($"Gesture \"{result.DisplayName ?? name}\" failed while applying temporary Penumbra settings ({result.PenumbraError?.ToString() ?? "unknown"}).", $"tried to make you play {result.DisplayName ?? name}, but Penumbra couldn't apply it{PenumbraRefusalReason(result.PenumbraError)}", code: FailedOr(DependencyId.Penumbra)),
             GestureCommand.ApplyStatus.RedrawFailed => LocalTestResult.Fail($"Gesture \"{result.DisplayName ?? name}\" failed while redrawing; temporary settings were rolled back.", $"tried to make you play {result.DisplayName ?? name}, but the redraw failed", code: FailedOr(DependencyId.Penumbra)),
             _ => LocalTestResult.Fail($"Gesture \"{name}\" failed.", $"tried to make you play {name}, but it failed", code: FailedOr(DependencyId.Penumbra)),
         };
@@ -913,6 +913,16 @@ public sealed class ChatCommandListener : IDisposable
 
     /// A failed apply whose plugin doesn't answer is reported as unavailable rather than failed.
     private RefusalCode FailedOr(DependencyId needs) => DependencyReady(needs) ? RefusalCode.Failed : RefusalCode.Unavailable;
+
+    /// Follows "Penumbra couldn't apply it"; the Sub's own text only, the Owner's refusal stays generic.
+    private static string PenumbraRefusalReason(Penumbra.Api.Enums.PenumbraApiEc? error) => error switch
+    {
+        Penumbra.Api.Enums.PenumbraApiEc.OptionMissing or Penumbra.Api.Enums.PenumbraApiEc.OptionGroupMissing
+            => " - the mod changed since your last scan, so rescan your animations",
+        Penumbra.Api.Enums.PenumbraApiEc.TemporarySettingDisallowed => " - another plugin is holding that mod's settings",
+        Penumbra.Api.Enums.PenumbraApiEc.ModMissing => " - that mod is no longer installed",
+        _ => "",
+    };
 
     private RefusalCode RestraintCode() =>
         restraints.LastFailureCode != RefusalCode.Failed ? restraints.LastFailureCode

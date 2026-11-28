@@ -82,7 +82,7 @@ public sealed class AnimationPickerWindow : Window, IDisposable
             return;
         }
 
-        var all = plugin.Configuration.GestureMapping.LocalCatalog.Values.ToList();
+        var all = plugin.Configuration.GestureMapping.LocalCatalog.Values.Where(e => e.Unplayable is null).ToList();
         if (all.Count == 0)
         {
             Status.Line(StatusKind.Caution, "No animations scanned. Select Penumbra mods and scan them in the Sync module, then return here.");
@@ -161,7 +161,7 @@ public sealed class AnimationPickerWindow : Window, IDisposable
 
     private void DrawImported()
     {
-        var all = plugin.Configuration.GestureMapping.ImportedPeerCatalog.Values.ToList();
+        var all = plugin.Configuration.PeerGestureCatalog.Values.ToList();
         if (all.Count == 0)
         {
             Status.Line(StatusKind.Caution, "No Sub animation library imported. Import the Sub's catalog in Owner controls first.");

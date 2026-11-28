@@ -9,24 +9,26 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.4.3", "2026-11-28", "Restraint packs",
+        new("0.3.5.0", "2026-11-28", "Diagnostics and catalog fixes",
         [
             new("New",
             [
-                "Restraint packs: an Owner can make one restraint for a whole mod pack, like a gag pack, and pick the piece each time they send it. Tick \"Chosen when sending\" in the restraint's Name & item section.",
-                "The piece picker is next to the send button, in Favorites, and a submenu in Quick Access. Rulebook consequences, ladder stages and game cards list each piece on its own.",
-                "Restraint mod items are named after the mod itself: each gag in a gag pack by its option name, and single-piece mods like cuffs by the mod's name, instead of the base game item's name.",
-                "Sending another piece of a pack while one is on swaps it: the old piece comes off and the new one goes on with the new lock. If the new one can't go on, the old one stays as it was.",
+                "Settings has a Diagnostics tab: what Oathbound did this session, newest first, with a \"Problems only\" filter. \"Copy report\" copies it for the developer, with your and your partners' character names, worlds, codes and ids replaced.",
+                "Owners with more than one Sub: each Sub's animations, restraints and other shared commands are kept apart, and the lists show the active Sub's plus your own. Switching the active Sub switches them.",
+                "Owners: the Animation and Restraints modules list your own commands, restraint rules and oaths that use something your Sub no longer shares, so you can fix them before sending fails.",
             ]),
-            new("Changed",
+            new("Fixed",
             [
-                "A Sub's client only accepts restraint items the shared mod offers. A piece you switch off in Penumbra stops being offered after the next scan.",
-                "The connection to the relay is steadier: it stays up instead of quietly reconnecting every minute or two, and a dead connection is noticed and replaced within about 20 seconds.",
+                "Animations from a newly installed mod with more than one option group failed with \"Penumbra couldn't apply it\" until the Sub opened the mod in Penumbra. They play now, with the mod's defaults for groups the Sub hasn't set. Reactions saved from such a mod work again too.",
+                "Two of a Sub's animations with the same name (the same mod installed twice) could be refused as matching more than one animation.",
+                "A catalog file always updates the Sub who exported it, whichever Sub is active, and a file from someone you aren't paired with is refused.",
+                "An older automatic catalog can no longer replace a newer one you imported from a file, so newly shared animations no longer disappear for a while.",
             ]),
             new("Good to know",
             [
-                "Subs: nothing to set up per piece. Keep the pack in your restraint folder; its pieces and their names reach your Owner with the catalog.",
-                "Pieces get names once the Sub is on this version and the catalog has synced again.",
+                "Subs: when Penumbra refuses an animation, your own message now says why, for example that the mod changed since your last scan.",
+                "Subs: animations in a mod group whose name repeats in the same mod can't be reached through Penumbra. They're marked in your list and not shared; rename the group in Penumbra and rescan.",
+                "Each Sub's catalog is sent once more after updating, so Owners get the new version's catalog.",
             ]),
         ]);
 }

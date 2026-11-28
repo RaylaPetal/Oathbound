@@ -88,7 +88,7 @@ public sealed class CatalogPictureService
         try
         {
             // The lists are the UI's; read them on the framework thread.
-            var wanted = await Plugin.Framework.RunOnFrameworkThread(() => config.QuickCommands.Restraints
+            var wanted = await Plugin.Framework.RunOnFrameworkThread(() => config.QuickCommands.AllRows(l => l.Restraints)
                 .Where(c => c.SourcePairIdHash == pairIdHash && c.SharedPictureRef is not null && c.SharedImageFile is not null && !ImageTile.SharedExists(c.SharedImageFile))
                 .GroupBy(c => c.SharedPictureRef!.Id)
                 .Select(g => (Ref: g.First().SharedPictureRef!, Files: g.Select(c => c.SharedImageFile!).Distinct().ToList()))

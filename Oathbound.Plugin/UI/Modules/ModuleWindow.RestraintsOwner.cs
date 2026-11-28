@@ -99,7 +99,7 @@ public sealed partial class ModuleWindow
         ImGui.TextDisabled("Or one of your Sub's restraint mods:");
         ImGui.SetNextItemWidth(Scaled(260));
         ImGui.InputTextWithHint("##ownerRestraintSearch", "Search restraint mods...", ref ownerRestraintSearch, 128);
-        var catalog = plugin.Configuration.RestraintMapping.ImportedPeerCatalog.Values;
+        var catalog = plugin.Configuration.PeerRestraintCatalog.Values;
         using (ImRaii.Child("restraintModBrowser", new Vector2(Scaled(260), Scaled(200)), true))
         {
             var mods = catalog.Where(x => string.IsNullOrWhiteSpace(ownerRestraintSearch) || x.ModName.Contains(ownerRestraintSearch.Trim(), StringComparison.OrdinalIgnoreCase))
@@ -216,7 +216,7 @@ public sealed partial class ModuleWindow
         var pickAtSend = RestraintPieces.IsPickAtSend(cmd);
         var hasEquipment = !mod || pickAtSend || cmd.RestraintItemId > 0 && GlamourerIpc.GetItemSlot((uint)cmd.RestraintItemId.Value) is not null;
         var catalogAvailable = cmd.RestraintCatalogId is not { } availableCatalogId ||
-            plugin.Configuration.RestraintMapping.ImportedPeerCatalog.ContainsKey(availableCatalogId) ||
+            plugin.Configuration.PeerRestraintCatalog.ContainsKey(availableCatalogId) ||
             (plugin.Configuration.Role == PluginRole.Sub && plugin.Configuration.RestraintMapping.LocalCatalog.ContainsKey(availableCatalogId));
         var dirty = draft.IsDirty(cmd);
 
@@ -238,7 +238,7 @@ public sealed partial class ModuleWindow
                 {
                     ImageTile.Delete(cmd.ImageFile);
                     list.Remove(cmd);
-                    ImageTile.DeleteUnusedShared(list.Select(c => c.SharedImageFile));
+                    ImageTile.DeleteUnusedShared(plugin.Configuration.QuickCommands.AllRows(l => l.Restraints).Select(c => c.SharedImageFile));
                     plugin.Configuration.Save();
                     deleted = true;
                 }
@@ -286,7 +286,7 @@ public sealed partial class ModuleWindow
             : "Your own name for this restraint - never matched against anything on your Sub's side.");
         if (mod)
         {
-            var catalogEntry = plugin.Configuration.RestraintMapping.ImportedPeerCatalog.GetValueOrDefault(cmd.RestraintCatalogId ?? "");
+            var catalogEntry = plugin.Configuration.PeerRestraintCatalog.GetValueOrDefault(cmd.RestraintCatalogId ?? "");
             ImGui.Checkbox("Chosen when sending##restraintQuickPickAtSend", ref draft.PickAtSend);
             IconGlyph.HelpMarker("One restraint for the whole mod: pick which piece to send next to the send button. Useful for packs with many pieces, like a gag pack. Rules, moodle and lock apply to whichever piece you send.");
             if (!draft.PickAtSend)

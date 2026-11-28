@@ -92,10 +92,19 @@ public sealed class TemporaryModSettingsCoordinator : IDisposable
         Plugin.Log.Information($"Temporary settings for mod \"{key.Mod}\" changed outside Oathbound while held by \"{top.Owner}\" - {(ok ? "re-applied" : "could not re-apply")}.");
     }
 
+    /// Why the most recent Acquire failed, for the Sub's message.
+    public Penumbra.Api.Enums.PenumbraApiEc LastFailure { get; private set; }
+
     private bool Set(Guid collection, string mod, IReadOnlyDictionary<string, IReadOnlyList<string>> selections)
     {
         writing = true;
-        try { return penumbra.TrySetTemporarySettings(collection, mod, selections); }
+        try
+        {
+            var ec = penumbra.SetTemporarySettings(collection, mod, selections);
+            if (ec != Penumbra.Api.Enums.PenumbraApiEc.Success)
+                LastFailure = ec;
+            return ec == Penumbra.Api.Enums.PenumbraApiEc.Success;
+        }
         finally { writing = false; }
     }
 

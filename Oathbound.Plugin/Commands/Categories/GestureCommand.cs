@@ -15,7 +15,8 @@ namespace Oathbound.Plugin.Commands;
 public sealed class GestureCommand
 {
     public enum ApplyStatus { Success, Missing, Ambiguous, Malformed, CollectionUnavailable, TemporarySettingsFailed, RedrawFailed }
-    public readonly record struct ApplyResult(ApplyStatus Status, string? DisplayName = null)
+    /// `PenumbraError` is set for TemporarySettingsFailed.
+    public readonly record struct ApplyResult(ApplyStatus Status, string? DisplayName = null, Penumbra.Api.Enums.PenumbraApiEc? PenumbraError = null)
     {
         public bool Success => Status == ApplyStatus.Success;
     }
@@ -225,7 +226,7 @@ public sealed class GestureCommand
 
     /// Exports the slim GestureExportEntry shape so the file scales with entry count only.
     public string ExportCatalog() => string.Join("\n", config.GestureMapping.LocalCatalog.Values
-        .Where(e => !string.IsNullOrWhiteSpace(e.ModDirectory) && e.GroupSelections.Count > 0).OrderBy(e => e.Label)
+        .Where(e => !string.IsNullOrWhiteSpace(e.ModDirectory) && e.GroupSelections.Count > 0 && e.Unplayable is null).OrderBy(e => e.Label)
         .Select(e => ExportPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(GestureExportEntry.From(e))))));
 
     public static bool TryParseExport(string line, out GestureExportEntry? entry)
@@ -288,7 +289,7 @@ public sealed class GestureCommand
 
     private ApplyResult ExecuteDetailed(GestureCatalogEntry entry, Guid? sourcePairingId, int? holdSeconds = null, Action<bool>? onEnd = null)
     {
-        if (entry.Trigger is null) return new ApplyResult(ApplyStatus.Missing, entry.AnimationName);
+        if (entry.Trigger is null || entry.Unplayable is not null) return new ApplyResult(ApplyStatus.Missing, entry.AnimationName);
         var collection = penumbra.TryGetLocalPlayerCollectionId();
         if (collection is null) return new ApplyResult(ApplyStatus.CollectionUnavailable, entry.AnimationName);
 
@@ -304,7 +305,7 @@ public sealed class GestureCommand
         {
             var selections = entry.GroupSelections.ToDictionary(x => x.Key, x => (IReadOnlyList<string>)x.Value);
             if (!temporarySettings.Acquire("gesture", collection.Value, entry.ModDirectory, selections))
-                return new ApplyResult(ApplyStatus.TemporarySettingsFailed, entry.AnimationName);
+                return new ApplyResult(ApplyStatus.TemporarySettingsFailed, entry.AnimationName, temporarySettings.LastFailure);
             if (!penumbra.TryRedrawLocalPlayer())
             {
                 temporarySettings.Release("gesture", collection.Value, entry.ModDirectory);

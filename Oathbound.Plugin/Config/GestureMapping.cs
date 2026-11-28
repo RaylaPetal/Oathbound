@@ -50,6 +50,8 @@ public class GestureCatalogEntry
     /// Never exported.
     public byte? IdlePose { get; set; }
     public bool ModEnabled { get; set; }
+    /// Why this entry can't be played (and isn't shared); null when it can.
+    public string? Unplayable { get; set; }
 
     /// The entry's own trigger, else a rotation to its standing idle.
     [JsonIgnore, Newtonsoft.Json.JsonIgnore]
@@ -70,8 +72,13 @@ public class GestureMapping
     [JsonIgnore, Newtonsoft.Json.JsonIgnore]
     public Dictionary<string, GestureCatalogEntry> LocalCatalog { get; set; } = new();
 
+    /// Each Sub's imported catalog by pair id hash ("" for an import with no pairing).
     [JsonIgnore, Newtonsoft.Json.JsonIgnore]
-    public Dictionary<string, GestureExportEntry> ImportedPeerCatalog { get; set; } = new();
+    public Dictionary<string, Dictionary<string, GestureExportEntry>> PeerCatalogs { get; set; } = new();
+
+    /// A fresh empty dictionary when that Sub has none; write through PeerCatalogs.
+    public Dictionary<string, GestureExportEntry> PeerCatalogFor(string? pairIdHash) =>
+        PeerCatalogs.TryGetValue(pairIdHash ?? "", out var catalog) ? catalog : new();
 
     // Set-only, so an older config's inline catalogs are read for CatalogStore's migration but never written back.
     [Newtonsoft.Json.JsonProperty("LocalCatalog")]

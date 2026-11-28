@@ -78,6 +78,9 @@ public class PairingState
     /// Snapshots at or below this are stale or replayed and are ignored.
     public int LastImportedSnapshotId { get; set; }
 
+    /// Owner side: when the content of the last applied catalog (file or mailbox) was made; an older one is skipped.
+    public long LastAppliedCatalogCreatedAt { get; set; }
+
     /// The relay requires strictly increasing snapshot ids per pair epoch.
     public int NextOutgoingSnapshotId { get; set; }
 
@@ -544,6 +547,97 @@ public class OwnerQuickCommands
 
     /// Sent with each leash as `duty:pause`; the Sub's client then pauses that leash while in a duty.
     public bool PauseLeashInDuties { get; set; }
+
+    /// Whose imported rows the lists above hold, besides the Owner's own. The UI edits rows by list position, so
+    /// other Subs' imports are moved out to HiddenImports rather than filtered at draw time.
+    public string? ShownPairIdHash { get; set; }
+    public Dictionary<string, ImportedQuickCommands> HiddenImports { get; set; } = new();
+
+    /// Bumped whenever ShowPair moves rows, so an open editor can drop list positions that no longer hold.
+    [JsonIgnore, Newtonsoft.Json.JsonIgnore]
+    public int ShownVersion { get; private set; }
+
+    private (string Name, List<QuickCommand> List)[] ImportableLists() =>
+        [("Titles", Titles), ("Outfits", Outfits), ("Gestures", Gestures), ("Moodles", Moodles), ("Restraints", Restraints), ("Aliases", Aliases)];
+
+    private ImportedQuickCommands Shown => new() { Titles = Titles, Outfits = Outfits, Gestures = Gestures, Moodles = Moodles, Restraints = Restraints, Aliases = Aliases };
+
+    /// The lists an import for that Sub reconciles: the visible ones when it's shown, else its hidden set.
+    public ImportedQuickCommands ListsFor(string pairIdHash)
+    {
+        if (pairIdHash == ShownPairIdHash)
+            return Shown;
+        if (!HiddenImports.TryGetValue(pairIdHash, out var hidden))
+            HiddenImports[pairIdHash] = hidden = new ImportedQuickCommands();
+        return hidden;
+    }
+
+    /// Every row, shown or hidden, for work that must reach every Sub's rows (migrations, picture fetches).
+    public IEnumerable<QuickCommand> AllRows(Func<ImportedQuickCommands, List<QuickCommand>> category) =>
+        category(Shown).Concat(HiddenImports.Values.SelectMany(category));
+
+    /// Puts the given Sub's imports in the visible lists and moves every other Sub's out. True when anything moved.
+    /// `recheck` also moves stray rows when the shown Sub hasn't changed (a config written by an earlier version).
+    public bool ShowPair(string? pairIdHash, bool recheck = false)
+    {
+        if (pairIdHash == ShownPairIdHash && (!recheck || (pairIdHash is null || !HiddenImports.ContainsKey(pairIdHash))
+            && !ImportableLists().Any(l => l.List.Any(c => c.SourcePairIdHash is { } h && h != pairIdHash))))
+            return false;
+        foreach (var (name, list) in ImportableLists())
+        {
+            foreach (var cmd in list.Where(c => c.SourcePairIdHash is { } h && h != pairIdHash).ToList())
+            {
+                list.Remove(cmd);
+                if (!HiddenImports.TryGetValue(cmd.SourcePairIdHash!, out var hidden))
+                    HiddenImports[cmd.SourcePairIdHash!] = hidden = new ImportedQuickCommands();
+                hidden.Get(name).Add(cmd);
+            }
+            if (pairIdHash is not null && HiddenImports.TryGetValue(pairIdHash, out var restore))
+            {
+                list.AddRange(restore.Get(name));
+                list.Sort((a, b) => string.Compare(a.Label, b.Label, StringComparison.OrdinalIgnoreCase));
+            }
+        }
+        if (pairIdHash is not null)
+            HiddenImports.Remove(pairIdHash);
+        foreach (var empty in HiddenImports.Where(h => h.Value.IsEmpty).Select(h => h.Key).ToList())
+            HiddenImports.Remove(empty);
+        ShownPairIdHash = pairIdHash;
+        ShownVersion++;
+        return true;
+    }
+}
+
+[Serializable]
+public class CatalogContentStamp
+{
+    public string Digest { get; set; } = "";
+    public long ChangedAt { get; set; }
+}
+
+/// One Sub's imported rows, kept aside while another Sub is active.
+[Serializable]
+public class ImportedQuickCommands
+{
+    public List<QuickCommand> Titles { get; set; } = new();
+    public List<QuickCommand> Outfits { get; set; } = new();
+    public List<QuickCommand> Gestures { get; set; } = new();
+    public List<QuickCommand> Moodles { get; set; } = new();
+    public List<QuickCommand> Restraints { get; set; } = new();
+    public List<QuickCommand> Aliases { get; set; } = new();
+
+    [JsonIgnore, Newtonsoft.Json.JsonIgnore]
+    public bool IsEmpty => Titles.Count + Outfits.Count + Gestures.Count + Moodles.Count + Restraints.Count + Aliases.Count == 0;
+
+    public List<QuickCommand> Get(string name) => name switch
+    {
+        "Titles" => Titles,
+        "Outfits" => Outfits,
+        "Gestures" => Gestures,
+        "Moodles" => Moodles,
+        "Restraints" => Restraints,
+        _ => Aliases,
+    };
 }
 
 /// Shared between CollarWindow and QuickAccessMenu so the ids never drift.
@@ -868,8 +962,13 @@ public class RestraintMapping
     [JsonIgnore, Newtonsoft.Json.JsonIgnore]
     public Dictionary<string, RestraintCatalogEntry> LocalCatalog { get; set; } = new();
 
+    /// Each Sub's imported catalog by pair id hash ("" for an import with no pairing).
     [JsonIgnore, Newtonsoft.Json.JsonIgnore]
-    public Dictionary<string, RestraintCatalogExportEntry> ImportedPeerCatalog { get; set; } = new();
+    public Dictionary<string, Dictionary<string, RestraintCatalogExportEntry>> PeerCatalogs { get; set; } = new();
+
+    /// A fresh empty dictionary when that Sub has none; write through PeerCatalogs.
+    public Dictionary<string, RestraintCatalogExportEntry> PeerCatalogFor(string? pairIdHash) =>
+        PeerCatalogs.TryGetValue(pairIdHash ?? "", out var catalog) ? catalog : new();
 
     public List<ConfiguredModRestraint> ConfiguredMods { get; set; } = new();
 
@@ -1106,6 +1205,9 @@ public class PluginConfig : IPluginConfiguration
 
     public DeviceIdentityState DeviceIdentity { get; set; } = new();
 
+    /// Sub side: when each kind of catalog export (file, mailbox) last changed content, keyed by picture mode.
+    public Dictionary<string, CatalogContentStamp> CatalogContentStamps { get; set; } = new();
+
     /// The device key the relay last confirmed having on file through the presence hello; a reset key says hello again.
     public string? PresenceHelloDeviceKeyId { get; set; }
 
@@ -1295,6 +1397,29 @@ public class PluginConfig : IPluginConfiguration
     };
 
     public PairingState? GetActivePairing() => ActivePairing;
+
+    /// The Sub whose imports the Owner's lists show: the active pairing when it's an Owner-side one.
+    [JsonIgnore, Newtonsoft.Json.JsonIgnore]
+    public string? ActiveOwnerPairIdHash =>
+        ActivePairing is { Direction: PairingDirection.OwnerSide, PairIdHash: { Length: > 0 } hash } ? hash : null;
+
+    /// The shown Sub's imported catalogs (read-only views; imports write through the mappings' PeerCatalogs).
+    [JsonIgnore, Newtonsoft.Json.JsonIgnore]
+    public Dictionary<string, GestureExportEntry> PeerGestureCatalog => GestureMapping.PeerCatalogFor(QuickCommands.ShownPairIdHash);
+    [JsonIgnore, Newtonsoft.Json.JsonIgnore]
+    public Dictionary<string, RestraintCatalogExportEntry> PeerRestraintCatalog => RestraintMapping.PeerCatalogFor(QuickCommands.ShownPairIdHash);
+
+    public Dictionary<string, GestureExportEntry> PeerGestureCatalogFor(QuickCommand cmd) =>
+        GestureMapping.PeerCatalogFor(cmd.SourcePairIdHash ?? QuickCommands.ShownPairIdHash);
+
+    /// Keeps the Owner's lists on the active Sub's imports. True when rows moved.
+    public bool SyncShownImports(bool recheck = false)
+    {
+        if (!QuickCommands.ShowPair(ActiveOwnerPairIdHash, recheck))
+            return false;
+        SaveDisplayState();
+        return true;
+    }
 
     /// Ambiguous for a mutual Owner/Sub pair - prefer the direction overload. Matches any confirmed character of the peer.
     public PairingState? FindPairing(string? name, string? world)

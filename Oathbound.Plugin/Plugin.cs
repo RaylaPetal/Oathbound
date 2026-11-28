@@ -186,12 +186,15 @@ public sealed class Plugin : IDalamudPlugin
 
     public Plugin()
     {
+        // First, so the Diagnostics tab sees everything from startup on.
+        Log = new Diagnostics.RecordingPluginLog(Log);
         ECommons.ECommonsMain.Init(PluginInterface, this);
 
         Configuration = PluginInterface.GetPluginConfig() as PluginConfig ?? new PluginConfig();
         CatalogStore.LoadOrMigrate(Configuration);
         Configuration.CatalogScans.AdoptStoredCatalogs(Configuration);
         MigrateConfiguration();
+        Configuration.SyncShownImports(recheck: true);
 
         RuntimeState = new SubRuntimeState(Configuration);
         EmoteWatcher = new EmoteWatcher();
@@ -647,6 +650,7 @@ public sealed class Plugin : IDalamudPlugin
     {
         if (Interlocked.Exchange(ref pendingRestraintCleanup, 0) != 0)
             RestraintCommand.ForceUnlock();
+        Configuration.SyncShownImports();
         // A plain edge-detected key check, so it keeps working even if chat parsing or IPC is broken.
         if (Configuration.PanicHotkey != VirtualKey.NO_KEY)
         {
@@ -816,21 +820,22 @@ public sealed class Plugin : IDalamudPlugin
             changed = true;
         }
 
-        foreach (var cmd in Configuration.QuickCommands.Gestures)
+        foreach (var cmd in Configuration.QuickCommands.AllRows(l => l.Gestures))
         {
-            if (cmd.Target is null || !Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(cmd.Target, out var entry)) continue;
+            var catalog = Configuration.PeerGestureCatalogFor(cmd);
+            if (cmd.Target is null || !catalog.TryGetValue(cmd.Target, out var entry)) continue;
             // Entries imported before display labels saved the old pose numbering as Label - relabel unless renamed.
             if (cmd.Label == entry.Label && entry.Label != entry.DisplayLabel)
             {
                 cmd.Label = entry.DisplayLabel;
                 changed = true;
             }
-            var readable = $"gesture {CommandSelector.Quote(CommandSelector.GestureSelector(entry, Configuration.GestureMapping.ImportedPeerCatalog.Values))}";
+            var readable = $"gesture {CommandSelector.Quote(CommandSelector.GestureSelector(entry, catalog.Values))}";
             if (cmd.Command == readable) continue;
             cmd.Command = readable;
             changed = true;
         }
-        foreach (var cmd in Configuration.QuickCommands.Moodles)
+        foreach (var cmd in Configuration.QuickCommands.AllRows(l => l.Moodles))
         {
             if (cmd.Target is null || !cmd.Command.StartsWith("moodle apply ", StringComparison.OrdinalIgnoreCase)) continue;
             var readable = $"moodle apply {CommandSelector.Quote(MoodlesTextFormat.StripMarkup(cmd.Target))}";
@@ -838,14 +843,14 @@ public sealed class Plugin : IDalamudPlugin
             cmd.Command = readable;
             changed = true;
         }
-        foreach (var cmd in Configuration.QuickCommands.Restraints.Where(c => c.RestraintRules is { Count: > 0 }))
+        foreach (var cmd in Configuration.QuickCommands.AllRows(l => l.Restraints).Where(c => c.RestraintRules is { Count: > 0 }))
         {
             // Its command is built per piece at send time; rebuilding here would turn it into a rules-only restraint.
             if (UI.RestraintPieces.IsPickAtSend(cmd))
                 continue;
             foreach (var rule in cmd.RestraintRules!.Where(r => r.AnimationId is not null && r.AnimationLabel is null))
-                if (Configuration.GestureMapping.ImportedPeerCatalog.TryGetValue(rule.AnimationId!, out var entry))
-                    rule.AnimationLabel = CommandSelector.GestureSelector(entry, Configuration.GestureMapping.ImportedPeerCatalog.Values);
+                if (Configuration.PeerGestureCatalogFor(cmd) is var rulesCatalog && rulesCatalog.TryGetValue(rule.AnimationId!, out var entry))
+                    rule.AnimationLabel = CommandSelector.GestureSelector(entry, rulesCatalog.Values);
             var readable = cmd.RestraintCatalogId is { } catalogId && cmd.RestraintItemId is { } itemId
                 ? RestraintCommand.BuildCatalogLockCommand(catalogId, cmd.Label, itemId, cmd.RestraintRules!, cmd.RestraintRedraw)
                 : RestraintCommand.BuildLockCommand(cmd.Label, cmd.RestraintRules!, cmd.RestraintRedraw);

@@ -19,7 +19,7 @@ public static class RestraintPieces
     public static bool IsPickAtSend(QuickCommand cmd) => cmd.RestraintPickAtSend && cmd.RestraintCatalogId is not null;
 
     public static IReadOnlyList<RestraintPieceNamer.Piece> Of(PluginConfig config, QuickCommand cmd) =>
-        cmd.RestraintCatalogId is { } id && config.RestraintMapping.ImportedPeerCatalog.GetValueOrDefault(id) is { } entry
+        cmd.RestraintCatalogId is { } id && config.PeerRestraintCatalog.GetValueOrDefault(id) is { } entry
             ? Cache.GetValue(entry, e => RestraintPieceNamer.ListPieces(e.ChangedItemIds, e.ItemNames))
             : [];
 
