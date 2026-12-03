@@ -108,6 +108,9 @@ public sealed partial class ModuleWindow
             IconGlyph.WrappedDisabled("Choose a collar, or use + New to make one.");
             return;
         }
+        // + New changes the selection mid-frame; drawing the old item now would load it over the new draft.
+        if (item.Key != collarList.Selected)
+            return;
         if (collarDraftKey != item.Key || collarDraft is null)
             LoadCollarDraft(config, item.Key);
         if (collarDraft is not { } draft)

@@ -9,20 +9,11 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.6.1", "2026-12-03", "One leash permission",
+        new("0.3.6.2", "2026-12-03", "Collar fix",
         [
-            new("Changed",
-            [
-                "Leash types no longer need their own permissions: the Follow / Leash permission covers Chain, Nipple chain, Plug and Handcuffs alike.",
-            ]),
             new("Fixed",
             [
-                "Owners: the leash type choices wrap onto a second line in a narrow window instead of being cut off.",
-            ]),
-            new("Good to know",
-            [
-                "A Sub still on 0.3.6.0 keeps that version's per-type switches. Types they haven't turned on stay greyed out for you until they update.",
-                "A Nipple chain or Plug leash still shows to synced players as a chain unless the Sub turns on \"Show intimate leashes to others\".",
+                "Subs: + New in the Collar section did nothing once you had a collar. It opens a new collar again.",
             ]),
         ]);
 }

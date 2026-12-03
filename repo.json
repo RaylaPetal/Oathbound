@@ -24,7 +24,7 @@
     "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.1/latest.zip",
     "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.1/latest.zip",
     "LastUpdate": "1796304386",
-    "Changelog": "0.3.6.1 - One leash permission\n\nChanged:\n- Leash types no longer need their own permissions: the Follow / Leash permission covers Chain, Nipple chain, Plug and Handcuffs alike.\n\nFixed:\n- Owners: the leash type choices wrap onto a second line in a narrow window instead of being cut off.\n\nGood to know:\n- A Sub still on 0.3.6.0 keeps that version's per-type switches. Types they haven't turned on stay greyed out for you until they update.\n- A Nipple chain or Plug leash still shows to synced players as a chain unless the Sub turns on \"Show intimate leashes to others\".",
+    "Changelog": "0.3.6.2 - Collar fix\n\nFixed:\n- Subs: + New in the Collar section did nothing once you had a collar. It opens a new collar again.",
     "TestingDalamudApiLevel": null
   }
 ]
