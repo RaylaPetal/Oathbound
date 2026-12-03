@@ -147,6 +147,9 @@ Sync tab shows whether it's up to date.
   it's really on, and the Owner is warned if it comes off. For everything else the estimate can't see a panic or the Sub's own
   releases (Sub Control has a **Clear estimate** button for that). Your Owner picks the leash's type and colours; how
   bright it is, its style (or hiding it) is set in the Follow / Leash module, and the drawn cuffs' look in the Restraints module.
+  The leash, drawn cuffs and cage bounds stay under the game's windows and hotbars unless you turn on **Draw over game
+  windows** there. If drawn nipple clamps don't sit right on a body, **Nipple clamps** there moves them out, up or down,
+  and apart; it only changes what you see.
 - **Rulebooks run only after you say yes.** A rulebook your Owner writes reaches you encrypted, and nothing in
   it runs until you accept that version; each new oath needs its own yes too. Accepting a version that changes
   or removes an oath you already swore switches that oath to the new terms or ends it, and the review tells you

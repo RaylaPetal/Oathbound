@@ -24,7 +24,7 @@
     "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.2/latest.zip",
     "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.2/latest.zip",
     "LastUpdate": "1796308628",
-    "Changelog": "0.3.6.2 - Collar fix\n\nFixed:\n- Subs: + New in the Collar section did nothing once you had a collar. It opens a new collar again.",
+    "Changelog": "0.3.6.3 - Leash fittings\n\nNew:\n- Follow / Leash > Leash line > Draw over game windows: keeps the leash, drawn cuffs and cage bounds on top of game windows and hotbars instead of under them. Off by default; walls still hide them.\n- Follow / Leash > Leash line > Nipple clamps: Out, Height and Spread sliders to fit the drawn clamps to any body. Only changes what you see.\n\nFixed:\n- Nipple chain leash: the clamps sat low and out on the ribs. They now sit on the nipples, follow bust size (and breast physics on IVCS bodies), and stay on through leaning, kneeling and lying emotes.\n- Nipple clamps look level from every camera angle instead of skewing when seen up close.\n- Plug leash: the base now sits between the buttocks (on the body's own bone on IVCS bodies) and tilts with the hips.",
     "TestingDalamudApiLevel": null
   }
 ]

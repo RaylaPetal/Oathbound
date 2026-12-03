@@ -84,6 +84,16 @@ public sealed partial class ModuleWindow
                     config.Save();
                 }
             }),
+            new("Over windows", "Draws the leash on top of game windows and hotbars instead of under them. Walls still hide it. Also applies to drawn restraints and cage bounds.", _ =>
+            {
+                using var disabled = ImRaii.Disabled(!shown);
+                var overUi = config.DrawOverGameUi;
+                if (ImGui.Checkbox("Draw over game windows", ref overUi))
+                {
+                    config.DrawOverGameUi = overUi;
+                    config.Save();
+                }
+            }),
         };
         if (!isOwner)
             rows.Add(new("Others see", "Synced players with Oathbound and SimpleHeels see your leash. Off, a nipple chain or plug leash shows to them as a chain from your collar.", _ =>
@@ -126,6 +136,27 @@ public sealed partial class ModuleWindow
                 {
                     config.LeashOpacity = opacity / 100f;
                     config.Save();
+                }
+            }),
+            new("Nipple clamps", "Moves the drawn nipple clamps if they don't sit right on a body. Ctrl+click a slider to type a value. Only changes what you see, on every Sub.", width =>
+            {
+                ClampSlider("Out##clampOut", config.NippleClampOut, v => config.NippleClampOut = v);
+                ClampSlider("Height##clampHeight", config.NippleClampHeight, v => config.NippleClampHeight = v);
+                ClampSlider("Spread##clampSpread", config.NippleClampSpread, v => config.NippleClampSpread = v);
+                if (ImGui.Button("Reset##clampAdjust"))
+                {
+                    config.NippleClampOut = config.NippleClampHeight = config.NippleClampSpread = 0;
+                    config.Save();
+                }
+
+                void ClampSlider(string label, int current, Action<int> set)
+                {
+                    ImGui.SetNextItemWidth(Math.Min(width, Scaled(200)));
+                    if (ImGui.SliderInt(label, ref current, -PluginConfig.MaxClampAdjust, PluginConfig.MaxClampAdjust))
+                    {
+                        set(current);
+                        config.Save();
+                    }
                 }
             }),
         ]);
@@ -222,13 +253,52 @@ public sealed partial class ModuleWindow
         ImGui.TextDisabled("Debug");
         if (renderer.DebugTarget is null)
         {
-            var target = Plugin.TargetManager.Target;
-            using (ImRaii.Disabled(target is not Dalamud.Game.ClientState.Objects.Types.ICharacter))
+            var target = Plugin.TargetManager.Target as Dalamud.Game.ClientState.Objects.Types.ICharacter;
+            using (ImRaii.Disabled(target is null))
                 if (ImGui.Button("Leash my target (visual test)"))
+                {
                     renderer.DebugTarget = target!.GameObjectId;
+                    renderer.DebugOwner = null;
+                }
+            ImGui.SameLine();
+            using (ImRaii.Disabled(Plugin.ObjectTable.LocalPlayer is null))
+                if (ImGui.Button("Leash myself (visual test)"))
+                {
+                    renderer.DebugTarget = Plugin.ObjectTable.LocalPlayer!.GameObjectId;
+                    renderer.DebugOwner = target?.GameObjectId;
+                }
+            IconGlyph.HelpMarker("Leash myself: your target holds the leash, or your own hand with nothing targeted.");
         }
         else if (ImGui.Button("Stop leash test"))
+        {
             renderer.DebugTarget = null;
+            renderer.DebugOwner = null;
+        }
+
+        ImGui.SameLine();
+        if (ImGui.Button("Log skeleton bones"))
+        {
+            var who = (renderer.DebugTarget is { } id ? Plugin.ObjectTable.SearchById(id) : Plugin.ObjectTable.LocalPlayer)
+                as Dalamud.Game.ClientState.Objects.Types.ICharacter;
+            if (who is not null)
+                Plugin.Log.Information($"Skeleton bones of the leash test's Sub: {string.Join(", ", Oathbound.Plugin.Safety.BoneLocator.AllBoneNames(who))}");
+        }
+        IconGlyph.HelpMarker("Writes every bone of the leash test's Sub (or you) to the Dalamud log (/xllog).");
+
+        var showBones = renderer.DebugShowBones;
+        if (ImGui.Checkbox("Show fitting bones", ref showBones))
+            renderer.DebugShowBones = showBones;
+        var tuning = renderer.Tuning;
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Nipple reach##debugFit", ref tuning.NippleReach, 0f, 0.5f, "%.3f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Nipple reach (IVCS)##debugFit", ref tuning.NippleReachPhysics, 0f, 0.5f, "%.3f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Ring drop##debugFit", ref tuning.NippleRingDrop, 0f, 0.4f, "%.3f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Plug depth##debugFit", ref tuning.PlugDepth, 0f, 1.5f, "%.3f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Plug drop##debugFit", ref tuning.PlugDrop, -0.3f, 0.4f, "%.3f");
 
         var look = renderer.DebugLook;
         if (LeashPickerWindow.TypeRadios("debugLeashType", look.Type) is { } picked)

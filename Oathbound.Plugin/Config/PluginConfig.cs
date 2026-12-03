@@ -1364,6 +1364,16 @@ public class PluginConfig : IPluginConfiguration
 
     public LeashStyle LeashStyle { get; set; } = LeashStyle.Chain;
 
+    /// Leash lines, drawn restraints and cage bounds share one draw list, so this covers all three.
+    public bool DrawOverGameUi { get; set; }
+
+    /// Viewer side: moves drawn nipple clamps off where the bones put them, for bodies the bones don't fit. In steps
+    /// of LeashRenderer.ClampStep, within +-MaxClampAdjust.
+    public int NippleClampOut { get; set; }
+    public int NippleClampHeight { get; set; }
+    public int NippleClampSpread { get; set; }
+    public const int MaxClampAdjust = 250;
+
     /// Owner side: what the leash picker preselects. The leash's colours are the Owner's, drawn the same everywhere.
     public string DefaultLeashMetal { get; set; } = "steel";
     public string DefaultLeashHandle { get; set; } = LeashPalette.DefaultHandle;

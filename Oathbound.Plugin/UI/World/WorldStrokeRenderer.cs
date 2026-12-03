@@ -25,6 +25,16 @@ public sealed class WorldStrokeRenderer : IDisposable
         DefaultParams = new PctDxParams { OccludedAlpha = 0.15f, OcclusionTolerance = 0.05f },
     };
 
+    /// The viewer's "Draw over game windows": no UI mask, so game windows don't hide strokes.
+    private static readonly PctDrawHints OverUiHints = new()
+    {
+        AlphaBlendMode = AlphaBlendMode.None,
+        DefaultParams = new PctDxParams { OccludedAlpha = 0.15f, OcclusionTolerance = 0.05f },
+        UIMask = UIMask.None,
+    };
+
+    private readonly PluginConfig config;
+
     private readonly PctContext? pictomancy;
     /// Screen rectangles of visible game windows, collected once per frame however many batches draw.
     private readonly List<(Vector2 Min, Vector2 Max)> uiRects = new();
@@ -33,8 +43,9 @@ public sealed class WorldStrokeRenderer : IDisposable
     /// Pictomancy keeps only the last draw list opened in a frame, so every renderer shares this one; EndFrame submits it.
     private PctDrawList? frameDrawList;
 
-    public WorldStrokeRenderer()
+    public WorldStrokeRenderer(PluginConfig config)
     {
+        this.config = config;
         try
         {
             // Only strokes are drawn, so the VFX renderer's signature scans are pure risk.
@@ -47,16 +58,21 @@ public sealed class WorldStrokeRenderer : IDisposable
         }
     }
 
-    /// Null while nothing may be drawn (cutscenes, faded screen). Every call in a frame shares one batch.
+    /// Null while nothing may be drawn (cutscenes, faded screen). Every call in a frame shares one batch, so the
+    /// over-UI setting applies to every renderer at once.
     public Batch? Begin()
     {
         if (pictomancy is null) return new Batch(null);
         if (frameDrawList is not null) return new Batch(frameDrawList);
-        CollectUiRects();
-        var drawList = PctService.Draw(hints: Hints);
+        var overUi = config.DrawOverGameUi;
+        var drawList = PctService.Draw(hints: overUi ? OverUiHints : Hints);
         if (drawList is null) return null;
-        foreach (var (min, max) in uiRects)
-            drawList.AddClipZone(min, max);
+        if (!overUi)
+        {
+            CollectUiRects();
+            foreach (var (min, max) in uiRects)
+                drawList.AddClipZone(min, max);
+        }
         frameDrawList = drawList;
         return new Batch(drawList);
     }

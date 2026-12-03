@@ -293,7 +293,7 @@ public sealed class Plugin : IDalamudPlugin
         sharedStatusPublisher = new SharedStatusPublisher(Configuration, SimpleHeelsIpc, StatusIndicators, FollowCommand);
         sharedStatusReader = new SharedStatusReader(SimpleHeelsIpc);
         StatusIndicators.Shared = sharedStatusReader;
-        worldStrokes = new WorldStrokeRenderer();
+        worldStrokes = new WorldStrokeRenderer(Configuration);
         leashRenderer = new LeashRenderer(Configuration, StatusIndicators, FollowCommand, worldStrokes) { Posts = TiedPosts };
         restraintRenderer = new RestraintRenderer(Configuration, StatusIndicators, worldStrokes);
         cageRenderer = new CageRenderer(this, worldStrokes);

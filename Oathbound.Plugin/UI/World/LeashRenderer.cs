@@ -48,11 +48,12 @@ public sealed class LeashRenderer : IDisposable
     private const float NearLinkPixels = 7f;
 
     // Fittings, as fractions of torso length.
-    private const float NipplePush = 0.06f;
     private const float ClampSize = 0.035f;
-    private const float NippleRingDrop = 0.14f;
     private const float NippleRingRadius = 0.04f;
-    private const float PlugDrop = 0.30f;
+    /// One step of the viewer's clamp adjustments, as a share of torso length.
+    public const float ClampStep = 0.003f;
+    /// A nipple is at least this share of its reach ahead of the breast's root, along the chest's forward.
+    private const float MinNippleAhead = 0.5f;
     private const float PlugBaseWidth = 0.09f;
     private const float PlugBaseHeight = 0.065f;
     private const float PlugRingRadius = 0.035f;
@@ -60,6 +61,30 @@ public sealed class LeashRenderer : IDisposable
     private const int ShortChainSegments = 8;
     /// Curve points next to a body fitting are left inside its volume so the leash can leave it.
     private const int FittingFreePoints = 3;
+
+    /// Where the intimate fittings sit. Debug builds can change these live to tune them in-game.
+    public sealed class FittingTuning
+    {
+        /// Breast root to nipple, as a share of torso length, before the breast's own scale.
+        public float NippleReach = 0.18f;
+        /// The same from IVCS's breast physics bone, which already sits further into the breast.
+        public float NippleReachPhysics = 0.10f;
+        /// The ring below the nipples, as a share of torso length.
+        public float NippleRingDrop = 0.14f;
+        /// Behind the hip joints, as a share of the distance between them.
+        public float PlugDepth = 0.65f;
+        /// Below the hip joints, as a share of torso length.
+        public float PlugDrop = 0.06f;
+    }
+
+    public FittingTuning Tuning { get; } = new();
+
+    /// A body part's own axes, so fittings tilt with it. Side points to the character's left.
+    private readonly record struct Frame(Vector3 Forward, Vector3 Up, Vector3 Side);
+
+    private readonly record struct NipplePoints(Vector3 Left, Vector3 Right, Vector3 Ring, Frame Chest);
+
+    private readonly record struct PlugPoints(Vector3 Base, Frame Pelvis);
 
     /// A tapered capsule: radius goes from RadiusA at A to RadiusB at B. A sphere when A == B.
     private readonly record struct Capsule(Vector3 A, Vector3 B, float RadiusA, float RadiusB);
@@ -110,7 +135,11 @@ public sealed class LeashRenderer : IDisposable
 #if DEBUG
     /// Debug builds only: leashes this object to the local player for drawing alone. Nothing moves, nothing is sent.
     public ulong? DebugTarget { get; set; }
+    /// Who holds the debug leash; null is the local player.
+    public ulong? DebugOwner { get; set; }
     public LeashLook DebugLook { get; set; } = LeashLook.Default;
+    /// Draws the bones the fittings are placed from, and the points they get.
+    public bool DebugShowBones { get; set; }
     private static readonly Guid DebugPairingId = new("0b5e55ed-0000-4000-8000-00000000d1a6");
 #endif
 
@@ -245,6 +274,7 @@ public sealed class LeashRenderer : IDisposable
 #if DEBUG
         if (DebugTarget is { } debugId && Plugin.ObjectTable.SearchById(debugId) is ICharacter debugSub && Plugin.ObjectTable.LocalPlayer is { } me)
         {
+            var debugOwner = DebugOwner is { } ownerId && Plugin.ObjectTable.SearchById(ownerId) is ICharacter holder ? holder : me;
             seen.Add(DebugPairingId);
             if (!entries.TryGetValue(DebugPairingId, out var debugEntry))
                 entries[DebugPairingId] = debugEntry = new Entry();
@@ -252,9 +282,9 @@ public sealed class LeashRenderer : IDisposable
             debugEntry.Length = LengthOption.DefaultYalms;
             debugEntry.Look = DebugLook;
             debugEntry.Sub = debugSub;
-            debugEntry.Owner = me;
+            debugEntry.Owner = debugOwner;
             debugEntry.SubId = debugSub.GameObjectId;
-            debugEntry.OwnerId = me.GameObjectId;
+            debugEntry.OwnerId = debugOwner.GameObjectId;
         }
 #endif
 
@@ -301,7 +331,6 @@ public sealed class LeashRenderer : IDisposable
 
         capsuleCount = 0;
         var subTorso = AddBody(subPose);
-        var subCapsules = capsuleCount;
         AddBody(ownerPose);
 
         // The neck bone sits inside the neck; start from its surface on the Owner's side.
@@ -320,8 +349,8 @@ public sealed class LeashRenderer : IDisposable
         var forward = Forward(sub);
         var anchor = type switch
         {
-            LeashType.Nipples => NippleAnchor(subPose, torso, forward, subCapsules),
-            LeashType.Plug => PlugAnchor(subPose, torso, forward, subCapsules),
+            LeashType.Nipples => NippleAnchor(subPose, torso),
+            LeashType.Plug => PlugAnchor(subPose, torso, forward),
             LeashType.Cuffs => CuffAnchor(sub, subPose, torso),
             _ => null,
         };
@@ -339,7 +368,11 @@ public sealed class LeashRenderer : IDisposable
         {
             // The fitting is put on once the leash has reached it, and taken off as it withdraws.
             if (anchor is not null && extent >= 0.98f)
-                DrawFitting(batch, type, sub, subPose, torso, forward, subCapsules);
+                DrawFitting(batch, type, sub, subPose, torso, forward);
+#if DEBUG
+            if (DebugShowBones)
+                DrawBoneDebug(batch, subPose, torso, forward);
+#endif
             if (!chain)
             {
                 batch.Stroke(visible.AsSpan(0, count), lineColor, WorldStrokeRenderer.Thickness((start + hand) / 2f, 24f, 1.5f, 6f));
@@ -356,42 +389,116 @@ public sealed class LeashRenderer : IDisposable
         return new Vector3(sin, 0f, cos);
     }
 
-    /// Breast bones sit inside the chest; the nipples are on its surface, facing forward.
-    private bool TryNipples(BoneLocator.Pose pose, float torso, Vector3 forward, int subCapsules, out Vector3 left, out Vector3 right)
+    /// `up` runs from `low` to `high`; forward is whichever way puts `front` ahead.
+    private static Frame? MakeFrame(Vector3 low, Vector3 high, Vector3 left, Vector3 right, Vector3 front)
     {
-        right = default;
-        if (!pose.TryGetWorld(BoneLocator.LeftBreast, out left) || !pose.TryGetWorld(BoneLocator.RightBreast, out right))
-            return false;
-        left = OnSurface(left + forward * (torso * NipplePush), forward, subCapsules);
-        right = OnSurface(right + forward * (torso * NipplePush), forward, subCapsules);
-        return true;
+        var up = high - low;
+        if (up.LengthSquared() < 1e-8f) return null;
+        up = Vector3.Normalize(up);
+        var side = left - right;
+        side -= up * Vector3.Dot(side, up);
+        if (side.LengthSquared() < 1e-8f) return null;
+        side = Vector3.Normalize(side);
+        var forward = Vector3.Cross(side, up);
+        return new Frame(Vector3.Dot(forward, front) < 0f ? -forward : forward, up, side);
     }
 
-    private Vector3 NippleRing(Vector3 left, Vector3 right, float torso, Vector3 forward, int subCapsules) =>
-        OnSurface((left + right) / 2f - Vector3.UnitY * (torso * NippleRingDrop), forward, subCapsules) + forward * (torso * NippleRingRadius);
-
-    private Anchor? NippleAnchor(BoneLocator.Pose pose, float torso, Vector3 forward, int subCapsules)
+    /// The breasts sit in front of the spine on every body, which settles which way the chest faces in any pose.
+    private static Frame? ChestFrame(BoneLocator.Pose pose, Vector3 leftRoot, Vector3 rightRoot)
     {
-        if (!TryNipples(pose, torso, forward, subCapsules, out var left, out var right)) return null;
-        var ring = NippleRing(left, right, torso, forward, subCapsules);
-        return new Anchor(ring - Vector3.UnitY * (torso * NippleRingRadius), FittingFreePoints);
+        if (!pose.TryGetWorld(BoneLocator.Neck, out var neck)) return null;
+        if (!pose.TryGetWorld(BoneLocator.UpperChest, out var spine) && !pose.TryGetWorld(BoneLocator.Waist, out spine)) return null;
+        return MakeFrame(spine, neck, leftRoot, rightRoot, (leftRoot + rightRoot) / 2f - spine);
     }
 
-    /// The plug's base sits between the buttocks, below and behind the waist bone.
-    private bool TryPlugBase(BoneLocator.Pose pose, float torso, Vector3 forward, int subCapsules, out Vector3 center)
+    /// The breast bone's root is on the chest wall; the nipple is out along whichever of its axes points most out of
+    /// the chest, which doesn't depend on the skeleton's axis convention. Its scale is the bust size.
+    private Vector3 NippleTip(Vector3 root, Quaternion rotation, Vector3 scale, Frame chest, float torso, float reachShare)
     {
-        if (!pose.TryGetWorld(BoneLocator.Waist, out var waist))
+        var axis = chest.Forward;
+        var axisScale = 1f;
+        var best = -1f;
+        for (var i = 0; i < 3; i++)
         {
-            center = default;
-            return false;
+            var direction = Vector3.Transform(i == 0 ? Vector3.UnitX : i == 1 ? Vector3.UnitY : Vector3.UnitZ, rotation);
+            var along = Vector3.Dot(direction, chest.Forward);
+            if (MathF.Abs(along) <= best) continue;
+            best = MathF.Abs(along);
+            axis = along < 0f ? -direction : direction;
+            axisScale = i == 0 ? scale.X : i == 1 ? scale.Y : scale.Z;
         }
-        center = OnSurface(waist - forward * (torso * WaistRadius) - Vector3.UnitY * (torso * PlugDrop), -forward, subCapsules);
+        var reach = torso * reachShare * Math.Clamp(MathF.Abs(axisScale), 0.5f, 3f);
+        var tip = root + axis * reach;
+        var ahead = Vector3.Dot(tip - root, chest.Forward);
+        if (ahead < reach * MinNippleAhead)
+            tip += chest.Forward * (reach * MinNippleAhead - ahead);
+        return tip + chest.Forward * BodyMargin;
+    }
+
+    private bool TryNipples(BoneLocator.Pose pose, float torso, out NipplePoints points)
+    {
+        points = default;
+        if (!pose.TryGetTransform(BoneLocator.LeftBreast, out var leftRoot, out var leftRotation, out var leftScale) ||
+            !pose.TryGetTransform(BoneLocator.RightBreast, out var rightRoot, out var rightRotation, out var rightScale) ||
+            ChestFrame(pose, leftRoot, rightRoot) is not { } chest)
+            return false;
+        var reachShare = Tuning.NippleReach;
+        if (pose.TryGetTransform(BoneLocator.LeftBreastPhysics, out var leftPhysics, out var leftPhysicsRotation, out var leftPhysicsScale) &&
+            pose.TryGetTransform(BoneLocator.RightBreastPhysics, out var rightPhysics, out var rightPhysicsRotation, out var rightPhysicsScale))
+        {
+            (leftRoot, leftRotation, leftScale) = (leftPhysics, leftPhysicsRotation, leftPhysicsScale);
+            (rightRoot, rightRotation, rightScale) = (rightPhysics, rightPhysicsRotation, rightPhysicsScale);
+            reachShare = Tuning.NippleReachPhysics;
+        }
+        // A body mod's own nipple bones, when the skeleton has them, beat any estimate from the breast's root.
+        var left = pose.FindBone("nipple", "_l") is { } leftName && pose.TryGetWorld(leftName, out var leftNipple)
+            ? leftNipple + chest.Forward * BodyMargin
+            : NippleTip(leftRoot, leftRotation, leftScale, chest, torso, reachShare);
+        var right = pose.FindBone("nipple", "_r") is { } rightName && pose.TryGetWorld(rightName, out var rightNipple)
+            ? rightNipple + chest.Forward * BodyMargin
+            : NippleTip(rightRoot, rightRotation, rightScale, chest, torso, reachShare);
+        var adjust = torso * ClampStep;
+        var shift = chest.Forward * (Adjust(config.NippleClampOut) * adjust) + chest.Up * (Adjust(config.NippleClampHeight) * adjust);
+        var spread = chest.Side * (Adjust(config.NippleClampSpread) * adjust);
+        left += shift + spread;
+        right += shift - spread;
+        var ring = (left + right) / 2f - chest.Up * (torso * Tuning.NippleRingDrop);
+        points = new NipplePoints(left, right, ring, chest);
         return true;
     }
 
-    private Anchor? PlugAnchor(BoneLocator.Pose pose, float torso, Vector3 forward, int subCapsules) =>
-        TryPlugBase(pose, torso, forward, subCapsules, out var center)
-            ? new Anchor(center - Vector3.UnitY * (torso * (PlugBaseHeight / 2f + PlugRingRadius * 2f)), FittingFreePoints)
+    private static int Adjust(int steps) => Math.Clamp(steps, -PluginConfig.MaxClampAdjust, PluginConfig.MaxClampAdjust);
+
+    private Anchor? NippleAnchor(BoneLocator.Pose pose, float torso) =>
+        TryNipples(pose, torso, out var points)
+            ? new Anchor(points.Ring - points.Chest.Up * (torso * NippleRingRadius), FittingFreePoints)
+            : null;
+
+    /// Between the buttocks: behind and a little below the hip joints, in the pelvis's own frame so it tilts with it.
+    /// The chest says which way is front; without breast bones, the way the character faces.
+    private bool TryPlug(BoneLocator.Pose pose, float torso, Vector3 forward, out PlugPoints points)
+    {
+        points = default;
+        if (!pose.TryGetWorld(BoneLocator.LeftLeg.Hip, out var leftHip) || !pose.TryGetWorld(BoneLocator.RightLeg.Hip, out var rightHip))
+            return false;
+        if (!pose.TryGetWorld(BoneLocator.LowerSpine, out var spine) && !pose.TryGetWorld(BoneLocator.Waist, out spine))
+            return false;
+        var front = forward;
+        if (pose.TryGetWorld(BoneLocator.LeftBreast, out var leftRoot) && pose.TryGetWorld(BoneLocator.RightBreast, out var rightRoot) &&
+            ChestFrame(pose, leftRoot, rightRoot) is { } chest)
+            front = chest.Forward;
+        var hips = (leftHip + rightHip) / 2f;
+        if (MakeFrame(hips, spine, leftHip, rightHip, front) is not { } pelvis) return false;
+        var center = pose.TryGetWorld(BoneLocator.Anus, out var anus)
+            ? anus - pelvis.Forward * BodyMargin
+            : hips - pelvis.Forward * (Vector3.Distance(leftHip, rightHip) * Tuning.PlugDepth) - pelvis.Up * (torso * Tuning.PlugDrop);
+        points = new PlugPoints(center, pelvis);
+        return true;
+    }
+
+    private Anchor? PlugAnchor(BoneLocator.Pose pose, float torso, Vector3 forward) =>
+        TryPlug(pose, torso, forward, out var points)
+            ? new Anchor(points.Base - points.Pelvis.Up * (torso * (PlugBaseHeight / 2f + PlugRingRadius * 2f)), FittingFreePoints)
             : null;
 
     /// From the middle of the wrist chain, the same one RestraintRenderer draws when the Sub also wears cuffs.
@@ -402,53 +509,62 @@ public sealed class LeashRenderer : IDisposable
         return new Anchor(wristChain[RestraintRenderer.ChainSegments / 2], 1);
     }
 
-    /// Pushes a point out of the Sub's own body volumes, then a little further along `outward`.
-    private Vector3 OnSurface(Vector3 point, Vector3 outward, int subCapsules)
-    {
-        for (var c = 0; c < subCapsules; c++)
-            point = PushOut(point, capsules[c], outward);
-        return point + outward * BodyMargin;
-    }
-
-    /// `subCapsules`: the Sub's body volumes are still the first ones in `capsules`.
     private void DrawFitting(WorldStrokeRenderer.Batch batch, LeashType type, ICharacter sub, BoneLocator.Pose pose, float torso,
-        Vector3 forward, int subCapsules)
+        Vector3 forward)
     {
         var groundY = sub.Position.Y;
-        var side = Vector3.Normalize(Vector3.Cross(Vector3.UnitY, forward));
         switch (type)
         {
-            case LeashType.Nipples when TryNipples(pose, torso, forward, subCapsules, out var left, out var right):
+            case LeashType.Nipples when TryNipples(pose, torso, out var nipples):
             {
-                var ring = NippleRing(left, right, torso, forward, subCapsules);
+                var ring = nipples.Ring;
+                var chest = nipples.Chest;
+                var camera = WorldStrokeRenderer.CameraPosition();
                 var thickness = RestraintRenderer.ChainThickness(ring);
                 var ringRadius = torso * NippleRingRadius;
-                Clamp(left);
-                Clamp(right);
-                Ellipse(ringPoints, ring, side, Vector3.UnitY, ringRadius, ringRadius);
+                Clamp(nipples.Left);
+                Clamp(nipples.Right);
+                Ellipse(ringPoints, ring, chest.Side, chest.Up, ringRadius, ringRadius);
                 StrokeMetal(batch, ringPoints, thickness, closed: true);
                 break;
 
                 void Clamp(Vector3 nipple)
                 {
-                    Ellipse(fittingPoints, nipple, side, Vector3.UnitY, torso * ClampSize, torso * ClampSize * 0.6f);
+                    // Faces the camera, upright along the chest: a flat oval seen off-centre from close up looks
+                    // skewed in perspective, and the two clamps skew opposite ways.
+                    var across = chest.Side;
+                    var along = chest.Up;
+                    if (camera is { } eye && eye - nipple is var view && view.LengthSquared() > 1e-6f)
+                    {
+                        view = Vector3.Normalize(view);
+                        var flat = Vector3.Cross(chest.Up, view);
+                        if (flat.LengthSquared() > 1e-6f)
+                        {
+                            across = Vector3.Normalize(flat);
+                            along = Vector3.Normalize(Vector3.Cross(view, across));
+                        }
+                    }
+                    Ellipse(fittingPoints, nipple, across, along, torso * ClampSize, torso * ClampSize * 0.6f);
                     StrokeMetal(batch, fittingPoints, thickness, closed: true);
                     var top = ring + Vector3.Normalize(nipple - ring) * ringRadius;
                     WorldStrokeRenderer.SagCurve(shortChain, nipple, top, Vector3.Distance(nipple, top) * 1.15f, groundY, 0f);
                     StrokeMetal(batch, shortChain, thickness * 0.8f, closed: false);
                 }
             }
-            case LeashType.Plug when TryPlugBase(pose, torso, forward, subCapsules, out var center):
+            case LeashType.Plug when TryPlug(pose, torso, forward, out var plug):
             {
+                var center = plug.Base;
+                var side = plug.Pelvis.Side;
+                var up = plug.Pelvis.Up;
                 var thickness = RestraintRenderer.ChainThickness(center);
-                Ellipse(fittingPoints, center, side, Vector3.UnitY, torso * PlugBaseWidth / 2f, torso * PlugBaseHeight / 2f);
+                Ellipse(fittingPoints, center, side, up, torso * PlugBaseWidth / 2f, torso * PlugBaseHeight / 2f);
                 StrokeMetal(batch, fittingPoints, thickness * 1.3f, closed: true);
                 // A jewel in the handle colour.
-                Ellipse(ringPoints, center, side, Vector3.UnitY, torso * PlugBaseWidth / 5f, torso * PlugBaseHeight / 4f);
+                Ellipse(ringPoints, center, side, up, torso * PlugBaseWidth / 5f, torso * PlugBaseHeight / 4f);
                 batch.Stroke(ringPoints, handleCore, thickness * 1.6f, closed: true);
                 var ringRadius = torso * PlugRingRadius;
-                var ringCenter = center - Vector3.UnitY * (torso * PlugBaseHeight / 2f + ringRadius);
-                Ellipse(ringPoints, ringCenter, side, Vector3.UnitY, ringRadius, ringRadius);
+                var ringCenter = center - up * (torso * PlugBaseHeight / 2f + ringRadius);
+                Ellipse(ringPoints, ringCenter, side, up, ringRadius, ringRadius);
                 StrokeMetal(batch, ringPoints, thickness, closed: true);
                 break;
             }
@@ -463,6 +579,63 @@ public sealed class LeashRenderer : IDisposable
             }
         }
     }
+
+#if DEBUG
+    private static readonly string[] DebugBones =
+    [
+        BoneLocator.LeftBreast, BoneLocator.RightBreast, BoneLocator.UpperChest, BoneLocator.LowerSpine, BoneLocator.Waist,
+        BoneLocator.LeftLeg.Hip, BoneLocator.RightLeg.Hip, BoneLocator.LeftBreastPhysics, BoneLocator.RightBreastPhysics,
+    ];
+
+    private readonly Vector3[] debugLine = new Vector3[2];
+
+    /// Each bone's local X/Y/Z in red/green/blue, the chest and pelvis frames' forward in cyan, and the fitting points.
+    private void DrawBoneDebug(WorldStrokeRenderer.Batch batch, BoneLocator.Pose pose, float torso, Vector3 forward)
+    {
+        var red = WorldStrokeRenderer.Color(new Vector3(1f, 0.2f, 0.2f), 1f, 1f);
+        var green = WorldStrokeRenderer.Color(new Vector3(0.2f, 1f, 0.2f), 1f, 1f);
+        var blue = WorldStrokeRenderer.Color(new Vector3(0.3f, 0.4f, 1f), 1f, 1f);
+        var cyan = WorldStrokeRenderer.Color(new Vector3(0.2f, 1f, 1f), 1f, 1f);
+        var yellow = WorldStrokeRenderer.Color(new Vector3(1f, 1f, 0.2f), 1f, 1f);
+        var axis = torso * 0.12f;
+        foreach (var bone in (string?[])[.. DebugBones, pose.FindBone("nipple", "_l"), pose.FindBone("nipple", "_r"), BoneLocator.Anus])
+        {
+            if (bone is null) continue;
+            if (!pose.TryGetTransform(bone, out var at, out var rotation, out _)) continue;
+            Line(at, at + Vector3.Transform(Vector3.UnitX, rotation) * axis, red);
+            Line(at, at + Vector3.Transform(Vector3.UnitY, rotation) * axis, green);
+            Line(at, at + Vector3.Transform(Vector3.UnitZ, rotation) * axis, blue);
+        }
+        if (TryNipples(pose, torso, out var nipples))
+        {
+            var middle = (nipples.Left + nipples.Right) / 2f;
+            Line(middle, middle + nipples.Chest.Forward * axis * 2f, cyan);
+            Dot(nipples.Left);
+            Dot(nipples.Right);
+            Dot(nipples.Ring);
+        }
+        if (TryPlug(pose, torso, forward, out var plug))
+        {
+            Line(plug.Base, plug.Base + plug.Pelvis.Forward * axis * 2f, cyan);
+            Dot(plug.Base);
+        }
+
+        void Line(Vector3 a, Vector3 b, uint color)
+        {
+            debugLine[0] = a;
+            debugLine[1] = b;
+            batch.Stroke(debugLine, color, 2f);
+        }
+
+        void Dot(Vector3 at)
+        {
+            var size = torso * 0.02f;
+            Line(at - Vector3.UnitX * size, at + Vector3.UnitX * size, yellow);
+            Line(at - Vector3.UnitY * size, at + Vector3.UnitY * size, yellow);
+            Line(at - Vector3.UnitZ * size, at + Vector3.UnitZ * size, yellow);
+        }
+    }
+#endif
 
     private void StrokeMetal(WorldStrokeRenderer.Batch batch, Vector3[] points, float thickness, bool closed)
     {
