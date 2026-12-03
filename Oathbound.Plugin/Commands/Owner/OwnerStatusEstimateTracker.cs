@@ -208,8 +208,9 @@ public sealed class OwnerStatusEstimateTracker : IDisposable
                 break;
             case ControlWords.Leash:
                 // 3 when bare.
-                DutyPauseOption.Strip(LengthOption.Strip(MoodleOption.Strip(rest, out _), out var length), out var pauseInDuties);
+                LeashLookOption.Strip(DutyPauseOption.Strip(LengthOption.Strip(MoodleOption.Strip(rest, out _), out var length), out var pauseInDuties), out var look);
                 estimate.Leashed = true;
+                estimate.LeashLook = look ?? LeashLook.Default;
                 estimate.PauseInDuties = pauseInDuties;
                 estimate.LeashedAtUtc = at;
                 estimate.LeashLength = length ?? LengthOption.DefaultYalms;
@@ -242,6 +243,12 @@ public sealed class OwnerStatusEstimateTracker : IDisposable
                 break;
             case "customtrigger":
                 ApplyCustomTrigger(estimate, rest, at);
+                break;
+            case "collar":
+                var (collarVerb, collarId) = SplitFirst(rest);
+                // Bare: the Sub's default for this Owner, which the name is looked up from at display time.
+                if (collarVerb.Equals("lock", StringComparison.OrdinalIgnoreCase))
+                    estimate.LastCollarId = collarId.Trim().Length > 0 ? collarId.Trim() : OwnerStatusEstimate.DefaultCollar;
                 break;
         }
     }
@@ -459,8 +466,10 @@ public sealed class OwnerStatusEstimate
             LastAnimation = LastAnimation,
             LastToy = LastToy,
             LeashLength = LeashLength,
+            LeashLook = LeashLook,
             LeashedAtUtc = LeashedAtUtc,
             PauseInDuties = PauseInDuties,
+            LastCollarId = LastCollarId,
         };
         copy.moodles.AddRange(moodles);
         copy.restraints.AddRange(restraints.Select(r => new EstimatedRestraint
@@ -484,6 +493,7 @@ public sealed class OwnerStatusEstimate
     public bool Blindfolded => restraints.Any(r => r.Blindfolded);
     public bool Restrained => restraints.Count > 0;
     public bool Leashed { get; internal set; }
+    public LeashLook LeashLook { get; internal set; } = LeashLook.Default;
 
     /// What this client last sent per module, for the Active banners. Not part of the icon states.
     public string? LastTitle { get; internal set; }
@@ -494,6 +504,16 @@ public sealed class OwnerStatusEstimate
     public DateTime? OutfitEndsAtUtc { get; internal set; }
     public string? LastAnimation { get; internal set; }
     public string? LastToy { get; internal set; }
+
+    public const string DefaultCollar = "default";
+    /// The collar preset id the last `collar lock` named, or DefaultCollar for a bare one. Revert all keeps it, like
+    /// the collar itself.
+    public string? LastCollarId { get; internal set; }
+
+    /// Looked up in the Sub's latest catalog, so a rename shows; null when that catalog doesn't offer it.
+    public string? LastCollarName(PairingState pairing) =>
+        pairing.PeerCollars?.FirstOrDefault(c => LastCollarId == DefaultCollar ? c.IsDefault : c.Id == LastCollarId)?.Name;
+
     private readonly List<EstimatedMoodle> moodles = new();
     public IReadOnlyList<EstimatedMoodle> Moodles => moodles;
 

@@ -83,6 +83,7 @@ A version bump commit is not a release by itself - nothing ships until the match
 1. Bump `<Version>` in `Oathbound.Plugin/Oathbound.Plugin.csproj` and replace the release notes in
    `UI/Windows/Changelog.cs` (it holds only the current release's notes - replace `Latest`, don't add to it; the What's
    new window opens once per update, only when `Latest` is for that version),
+   set `repo.json`'s `Changelog` (plain text, shown in Dalamud's Plugin Installer) to the same notes,
    then commit as `release: X.Y.Z <description>`.
 2. `git push origin master`
 3. `git tag vX.Y.Z && git push origin vX.Y.Z`

@@ -56,6 +56,10 @@ public static class SendGate
         }
         if (spec.Command is not { } command)
             return;
+        // A leash goes out with the look the Owner picks (or last picked) for that Sub.
+        var target = spec.Pairing ?? SendReadiness.For(plugin).Pairing;
+        if (LeashPickerWindow.Intercept(plugin, target, command))
+            return;
         if (spec.Pairing is { } pairing)
             plugin.SendCommand(pairing, command);
         else

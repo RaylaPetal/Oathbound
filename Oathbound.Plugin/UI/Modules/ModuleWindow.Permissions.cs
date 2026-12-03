@@ -61,6 +61,18 @@ public sealed partial class ModuleWindow
             if (Layout.WrappedCheckbox("Follow / Leash", permissions.Follow, out var newFollow))
                 SavePermission(() => permissions.Follow = newFollow);
             IconGlyph.HelpMarker("Lets a paired Owner lock your movement to follow them, blocking your own WASD input until released. Heavier automation footprint than the other three - see the README's Automation risk section.");
+            ImGui.Indent();
+            using (ImRaii.Disabled(!permissions.Follow))
+            {
+                if (Layout.WrappedCheckbox("Nipple chain leash", permissions.LeashNipples, out var newNipples))
+                    SavePermission(() => permissions.LeashNipples = newNipples);
+                if (Layout.WrappedCheckbox("Plug leash", permissions.LeashPlug, out var newPlug))
+                    SavePermission(() => permissions.LeashPlug = newPlug);
+                if (Layout.WrappedCheckbox("Handcuffs leash", permissions.LeashCuffs, out var newCuffs))
+                    SavePermission(() => permissions.LeashCuffs = newCuffs);
+            }
+            IconGlyph.HelpMarker("Which leashes your Owner may put on you besides the chain from your collar. They only change how the leash looks; a leash you haven't allowed is refused. Turning one off while you wear it shows the chain instead.");
+            ImGui.Unindent();
 
             if (Layout.WrappedCheckbox("Restraints", permissions.Restraints, out var newRestraints))
                 SavePermission(() => permissions.Restraints = newRestraints);

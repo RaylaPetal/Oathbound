@@ -64,6 +64,14 @@ public sealed class CharacterRecordService
         return true;
     }
 
+    /// Sub side only: an Owner never needs to know its own permissions.
+    private IEnumerable<string> AllowedLeashFeatures() =>
+        new[] { LeashType.Nipples, LeashType.Plug, LeashType.Cuffs }
+            .Where(config.Permissions.AllowsLeash)
+            .Select(t => CharacterRecord.LeashTypePrefix + LeashPalette.TypeWord(t));
+
+    private string? publishedLeashFeatures;
+
     public bool CanUnlink(MyCharacter character) =>
         character.State != MyCharacterState.Linked || config.LinkedCharacters.Count() > 1 || !config.ActivePairings.Any();
 
@@ -113,6 +121,12 @@ public sealed class CharacterRecordService
 
     public void OnFrameworkUpdate(CancellationToken ct)
     {
+        // A changed leash permission goes out at once, so the Owner's picker stops offering it.
+        var leashFeatures = string.Join(',', AllowedLeashFeatures());
+        if (publishedLeashFeatures is not null && publishedLeashFeatures != leashFeatures)
+            dirty = true;
+        publishedLeashFeatures = leashFeatures;
+
         if (!Plugin.ClientState.IsLoggedIn)
         {
             wasLoggedIn = false;
@@ -201,7 +215,7 @@ public sealed class CharacterRecordService
                 Accepted = pairing.Direction == PairingDirection.SubSide
                     ? pairing.ConfirmedCharacters.Select(CharacterRecordEntry.From).ToList()
                     : null,
-                Features = [CharacterRecord.ReceiptsFeature],
+                Features = [CharacterRecord.ReceiptsFeature, CharacterRecord.LeashTypesFeature, .. AllowedLeashFeatures()],
             };
             var key = CharacterRecordCrypto.DeriveKey(ownKey, PeerKey(pairing), pairing.PairIdHash!, pairing.PairEpoch);
             try
@@ -320,6 +334,12 @@ public sealed class CharacterRecordService
         if (!peerIsOwner)
             pairing.PeerAcceptedMine = (record.Accepted ?? new()).Where(Valid).Take(PluginConfig.PeerCharactersMax)
                 .Select(c => new CharacterRef { Name = c.Name, World = c.World }).ToList();
+
+        if (!peerIsOwner)
+            pairing.PeerLeashTypes = record.Features?.Contains(CharacterRecord.LeashTypesFeature) == true
+                ? record.Features.Where(f => f.StartsWith(CharacterRecord.LeashTypePrefix, StringComparison.Ordinal))
+                    .Select(f => f[CharacterRecord.LeashTypePrefix.Length..]).Where(w => LeashPalette.TypeOf(w) is not null).Distinct().ToList()
+                : null;
 
         var sendsReceipts = !peerIsOwner && record.Features?.Contains(CharacterRecord.ReceiptsFeature) == true;
         if (!peerIsOwner && sendsReceipts != pairing.PeerSendsReceipts)

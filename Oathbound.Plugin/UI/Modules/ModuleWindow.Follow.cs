@@ -57,13 +57,14 @@ public sealed partial class ModuleWindow
             IconGlyph.WrappedDisabled("With SimpleHeels installed, your leash and status icons would be visible to Oathbound players you're synced with, and theirs to you.");
     }
 
-    private void DrawLeashLineSection(PluginConfig config)
+    private void DrawLeashLineSection(PluginConfig config, bool isOwner)
     {
         using var box = Section.Begin("leashAppearance", "Leash line");
         DrawSharedStatusNote();
         var shown = config.ShowLeashLine;
-        DrawOptionRows("leashLineOptions",
-            new OptionRow("Show", "Only changes what you see. Hiding it doesn't release the leash.", _ =>
+        var rows = new List<OptionRow>
+        {
+            new("Show", "Only changes what you see. Hiding it doesn't release the leash.", _ =>
             {
                 var showLeash = config.ShowLeashLine;
                 if (ImGui.Checkbox("Show leash line", ref showLeash))
@@ -72,25 +73,40 @@ public sealed partial class ModuleWindow
                     config.Save();
                 }
             }),
-            new OptionRow("Color", "The leash line's colour. Reset also puts brightness and opacity back.", _ =>
+            new("Style", "A chain held by a handle, or a plain line. Only changes what you see.", width =>
             {
                 using var disabled = ImRaii.Disabled(!shown);
-                var color = config.LeashColor;
-                if (ImGui.ColorEdit3("##leashColor", ref color, ImGuiColorEditFlags.NoInputs))
+                var style = (int)config.LeashStyle;
+                ImGui.SetNextItemWidth(Math.Min(width, Scaled(140)));
+                if (ImGui.Combo("##leashStyle", ref style, "Chain\0Line\0"))
                 {
-                    config.LeashColor = color;
-                    config.Save();
-                }
-                ImGui.SameLine();
-                if (ImGui.Button("Reset##leashAppearance"))
-                {
-                    config.LeashColor = PluginConfig.DefaultLeashColor;
-                    config.LeashBrightness = 1f;
-                    config.LeashOpacity = 1f;
+                    config.LeashStyle = (LeashStyle)style;
                     config.Save();
                 }
             }),
-            new OptionRow("Brightness", "How bright the line is drawn.", width =>
+        };
+        if (!isOwner)
+            rows.Add(new("Others see", "Synced players with Oathbound and SimpleHeels see your leash. Off, a nipple chain or plug leash shows to them as a chain from your collar.", _ =>
+            {
+                var showIntimate = config.ShowIntimateLeashesToOthers;
+                if (ImGui.Checkbox("Show intimate leashes to others", ref showIntimate))
+                {
+                    config.ShowIntimateLeashesToOthers = showIntimate;
+                    config.Save();
+                }
+            }));
+        rows.Add(new("Reset", "Puts brightness and opacity back to full. The leash's colours are the ones your Owner chose.", _ =>
+        {
+            if (ImGui.Button("Reset##leashAppearance"))
+            {
+                config.LeashBrightness = 1f;
+                config.LeashOpacity = 1f;
+                config.Save();
+            }
+        }));
+        rows.AddRange(
+        [
+            new("Brightness", "How bright the line is drawn.", width =>
             {
                 using var disabled = ImRaii.Disabled(!shown);
                 var brightness = (int)MathF.Round(config.LeashBrightness * 100f);
@@ -101,7 +117,7 @@ public sealed partial class ModuleWindow
                     config.Save();
                 }
             }),
-            new OptionRow("Opacity", "How see-through the line is.", width =>
+            new("Opacity", "How see-through the line is.", width =>
             {
                 using var disabled = ImRaii.Disabled(!shown);
                 var opacity = (int)MathF.Round(config.LeashOpacity * 100f);
@@ -111,8 +127,135 @@ public sealed partial class ModuleWindow
                     config.LeashOpacity = opacity / 100f;
                     config.Save();
                 }
-            }));
+            }),
+        ]);
+        DrawOptionRows("leashLineOptions", rows.ToArray());
+#if DEBUG
+        DrawDebugLeashTest();
+#endif
     }
+
+    /// With a Sub selected, edits the leash Leash sends to them; otherwise the defaults new Subs start from.
+    private IEnumerable<OptionRow> OwnerLeashLookRows(PluginConfig config, bool canSend)
+    {
+        if (config.ActivePairing is not { Direction: PairingDirection.OwnerSide, IsPaired: true } pairing)
+        {
+            yield return new("Default metal", "The metal a new Sub's leash starts with.", _ =>
+            {
+                var metal = config.DefaultLeashMetal;
+                if (LeashPickerWindow.Swatches("defMetal", LeashPalette.PickerMetals, LeashPalette.Metals, ref metal, LeashPalette.MetalLabel))
+                {
+                    config.DefaultLeashMetal = metal;
+                    config.Save();
+                }
+            });
+            yield return new("Default handle", "The handle colour a new Sub's leash starts with.", _ =>
+            {
+                var handle = config.DefaultLeashHandle;
+                if (LeashPickerWindow.Swatches("defHandle", LeashPalette.Handles.Keys, LeashPalette.Handles, ref handle, LeashPalette.MetalLabel))
+                {
+                    config.DefaultLeashHandle = handle;
+                    config.Save();
+                }
+            });
+            yield break;
+        }
+
+        var supportsTypes = pairing.PeerLeashTypes is not null;
+        yield return new("Leash", $"The leash Leash puts on {pairing.PeerName}. Each type other than Chain needs their permission.", _ =>
+        {
+            var look = LeashPickerWindow.Remembered(config, pairing);
+            foreach (var type in Enum.GetValues<LeashType>())
+            {
+                if (type != LeashType.Chain) ImGui.SameLine();
+                var allowed = supportsTypes ? pairing.PeerAllowsLeash(type) : type == LeashType.Chain;
+                using (ImRaii.Disabled(!allowed))
+                    if (ImGui.RadioButton($"{LeashPalette.TypeLabel(type)}##ownerLeashType", look.Type == type))
+                        SaveLeashLook(config, pairing, look with { Type = type });
+                if (!allowed && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                    ImGui.SetTooltip(supportsTypes
+                        ? $"{pairing.PeerName} hasn't allowed the {LeashPalette.TypeLabel(type).ToLowerInvariant()} leash."
+                        : $"{pairing.PeerName}'s version of Oathbound only shows the chain.");
+            }
+        });
+        yield return new("Metal", "Your Sub sees the colours you pick.", _ =>
+        {
+            var look = LeashPickerWindow.Remembered(config, pairing);
+            var metal = look.Metal;
+            using (ImRaii.Disabled(!supportsTypes))
+                if (LeashPickerWindow.Swatches("ownerMetal", LeashPalette.PickerMetals, LeashPalette.Metals, ref metal, LeashPalette.MetalLabel))
+                    SaveLeashLook(config, pairing, look with { Metal = metal });
+        });
+        yield return new("Handle", "The handle in your hand.", _ =>
+        {
+            var look = LeashPickerWindow.Remembered(config, pairing);
+            var handle = look.Handle;
+            using (ImRaii.Disabled(!supportsTypes))
+                if (LeashPickerWindow.Swatches("ownerHandle", LeashPalette.Handles.Keys, LeashPalette.Handles, ref handle, LeashPalette.MetalLabel))
+                    SaveLeashLook(config, pairing, look with { Handle = handle });
+        });
+        // Leash sends the checked one; a Sub already leashed only changes over when it's sent again.
+        if (supportsTypes && plugin.OwnerStatusEstimates.For(pairing) is { Leashed: true } estimate
+            && estimate.LeashLook != LeashPickerWindow.ToSend(config, pairing))
+            yield return new("", "", _ =>
+            {
+                Status.Line(StatusKind.Info, $"{pairing.PeerName} is still wearing the {LeashPalette.TypeLabel(estimate.LeashLook.Type).ToLowerInvariant()} leash.");
+                SendButton.Draw(plugin, new SendSpec("leashSwap", "Put this one on now")
+                {
+                    Command = OwnerMoodleOverride.ForSend(config, ControlWords.Leash, null),
+                    Pairing = pairing,
+                    BlockedReason = canSend ? null : "Can't send right now.",
+                });
+            });
+        yield return new("Which leash?", "On, Leash opens a picker each time. Off, it sends the leash chosen here.", _ =>
+        {
+            var ask = pairing.AskLeashLook;
+            if (ImGui.Checkbox($"Ask every time for {pairing.PeerName}", ref ask))
+            {
+                pairing.AskLeashLook = ask;
+                config.Save();
+            }
+        });
+    }
+
+    private static void SaveLeashLook(PluginConfig config, PairingState pairing, LeashLook look)
+    {
+        pairing.LastLeashLook = look.Format();
+        config.Save();
+    }
+
+#if DEBUG
+    /// Debug builds only: draws a leash from you to your target to check the visuals. It moves no one and sends nothing.
+    private void DrawDebugLeashTest()
+    {
+        var renderer = plugin.DebugLeashRenderer;
+        ImGui.TextDisabled("Debug");
+        if (renderer.DebugTarget is null)
+        {
+            var target = Plugin.TargetManager.Target;
+            using (ImRaii.Disabled(target is not Dalamud.Game.ClientState.Objects.Types.ICharacter))
+                if (ImGui.Button("Leash my target (visual test)"))
+                    renderer.DebugTarget = target!.GameObjectId;
+        }
+        else if (ImGui.Button("Stop leash test"))
+            renderer.DebugTarget = null;
+
+        var look = renderer.DebugLook;
+        foreach (var type in Enum.GetValues<LeashType>())
+        {
+            if (type != LeashType.Chain) ImGui.SameLine();
+            if (ImGui.RadioButton($"{LeashPalette.TypeLabel(type)}##debugLeashType", look.Type == type))
+                look = look with { Type = type };
+        }
+        var metal = look.Metal;
+        var handle = look.Handle;
+        if (LeashPickerWindow.Swatches("debugMetal", LeashPalette.Metals.Keys, LeashPalette.Metals, ref metal, LeashPalette.MetalLabel))
+            look = look with { Metal = metal };
+        if (LeashPickerWindow.Swatches("debugHandle", LeashPalette.Handles.Keys, LeashPalette.Handles, ref handle, LeashPalette.MetalLabel))
+            look = look with { Handle = handle };
+        renderer.DebugLook = look;
+    }
+#endif
 
     private bool tieOffTimed;
     private int tieOffMinutes = 10;
@@ -180,7 +323,8 @@ public sealed partial class ModuleWindow
 
             Section.SubHeading("Leash options");
             // Used wherever the Leash command is sent.
-            DrawOptionRows("ownerLeashOptions",
+            var leashRows = new List<OptionRow>(OwnerLeashLookRows(plugin.Configuration, canSend));
+            leashRows.AddRange([
                 new OptionRow("Length", "How far your Sub can move from you, in yalms. They may have set a shorter limit.", width =>
                 {
                     var leashLength = quickConfig.LeashLengthYalms;
@@ -210,7 +354,9 @@ public sealed partial class ModuleWindow
                         quickConfig.PauseLeashInDuties = pauseInDuties;
                         plugin.Configuration.Save();
                     }
-                }));
+                }),
+            ]);
+            DrawOptionRows("ownerLeashOptions", leashRows.ToArray());
         }
 
         DrawHitchingPostSection(canSend);

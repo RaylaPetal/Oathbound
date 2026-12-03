@@ -137,8 +137,17 @@ public static class QuickAccessMenu
 
     /// Built fresh each frame for display, never saved.
     private static IEnumerable<QuickCommand> FavoritedFixedActionsFor(string category, HashSet<string> favoriteIds) =>
-        FixedActions.Where(a => a.Category == category && favoriteIds.Contains(a.Id))
-            .Select(a => new QuickCommand { Label = a.Label, Command = a.Command });
+        FixedActions.Where(a => a.Category == category && favoriteIds.Contains(a.Id)).Select(Resolve);
+
+    /// Set by the plugin: the active Owner pairing, so Collar lock names the collar picked for that Sub.
+    internal static Func<PairingState?>? ActiveOwnerPairing { get; set; }
+
+    private static QuickCommand Resolve((string Id, string Label, string Category, string Command) action)
+    {
+        if (action.Id == FixedActionIds.CollarLock && ActiveOwnerPairing?.Invoke() is { } pairing && CollarPicker.Chosen(pairing) is { } collar)
+            return new QuickCommand { Label = $"{action.Label} ({collar.Name})", Command = CollarPicker.LockCommand(pairing) };
+        return new QuickCommand { Label = action.Label, Command = action.Command };
+    }
 
     /// Every entry per category, favorite or not, so the "show everything" and favorites views always agree.
     internal static List<(string Label, List<QuickCommand> Commands)> CategorizedAll(OwnerQuickCommands quick)
@@ -164,8 +173,7 @@ public static class QuickAccessMenu
     }
 
     private static IEnumerable<QuickCommand> FixedActionsFor(string category) =>
-        FixedActions.Where(a => a.Category == category)
-            .Select(a => new QuickCommand { Label = a.Label, Command = a.Command });
+        FixedActions.Where(a => a.Category == category).Select(Resolve);
 
     private static void DrawFavoriteMenuItem(Plugin plugin, QuickCommand cmd)
     {

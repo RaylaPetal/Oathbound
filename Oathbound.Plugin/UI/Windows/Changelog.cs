@@ -9,26 +9,27 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.5.0", "2026-11-28", "Diagnostics and catalog fixes",
+        new("0.3.6.0", "2026-12-03", "Collars and leash types",
         [
             new("New",
             [
-                "Settings has a Diagnostics tab: what Oathbound did this session, newest first, with a \"Problems only\" filter. \"Copy report\" copies it for the developer, with your and your partners' character names, worlds, codes and ids replaced.",
-                "Owners with more than one Sub: each Sub's animations, restraints and other shared commands are kept apart, and the lists show the active Sub's plus your own. Switching the active Sub switches them.",
-                "Owners: the Animation and Restraints modules list your own commands, restraint rules and oaths that use something your Sub no longer shares, so you can fix them before sending fails.",
+                "Subs: the Collar section holds as many collars as you like, each with its own name, neck item, dyes, ring and moodle. Choose which Owners may use each one, and which collar each Owner puts on by default.",
+                "Owners: pick which of your Sub's collars to lock from the Collar section, Sub Control or Quick Access. The banners on both sides name the collar being worn.",
+                "The leash is drawn as a metal chain running to a handle in the Owner's hand. Prefer the old look? Set Style to Line in the Follow / Leash module.",
+                "Leash types: Chain (from the collar), Nipple chain, Plug and Handcuffs, each in the metal and handle colours the Owner picks. The Owner checks one under Leash options and Leash puts that one on; you both see the same leash.",
+                "Owners: if your Sub is already leashed when you pick another type, \"Put this one on now\" swaps it without taking the leash off. Turn on \"Ask every time\" to choose in a Which leash? window at each leash instead.",
             ]),
-            new("Fixed",
+            new("Your consent",
             [
-                "Animations from a newly installed mod with more than one option group failed with \"Penumbra couldn't apply it\" until the Sub opened the mod in Penumbra. They play now, with the mod's defaults for groups the Sub hasn't set. Reactions saved from such a mod work again too.",
-                "Two of a Sub's animations with the same name (the same mod installed twice) could be refused as matching more than one animation.",
-                "A catalog file always updates the Sub who exported it, whichever Sub is active, and a file from someone you aren't paired with is refused.",
-                "An older automatic catalog can no longer replace a newer one you imported from a file, so newly shared animations no longer disappear for a while.",
+                "Nipple chain, Plug and Handcuffs each need their own permission, indented under the leash permission and off until you turn them on. A leash of a type you haven't allowed is refused, and your Owner is told.",
+                "Turning a type off while you're wearing it shows that leash to you as a chain.",
+                "Synced players with Oathbound and SimpleHeels see your leash's type and colours, but a Nipple chain or Plug leash shows to them as a chain from your collar unless you turn on \"Show intimate leashes to others\".",
             ]),
             new("Good to know",
             [
-                "Subs: when Penumbra refuses an animation, your own message now says why, for example that the mod changed since your last scan.",
-                "Subs: animations in a mod group whose name repeats in the same mod can't be reached through Penumbra. They're marked in your list and not shared; rename the group in Penumbra and rescan.",
-                "Each Sub's catalog is sent once more after updating, so Owners get the new version's catalog.",
+                "Your existing collar becomes your first collar, named \"Collar\" and usable by all your Owners. A locked collar stays locked.",
+                "The leash colour is now the Owner's choice: each viewer keeps their own brightness and opacity. A custom colour you'd set becomes your default metal as an Owner.",
+                "Partners on an older version: a Sub who hasn't updated gets a plain chain leash and their one collar, and an Owner who hasn't updated locks your default collar.",
             ]),
         ]);
 }

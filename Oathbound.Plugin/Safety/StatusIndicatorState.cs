@@ -69,7 +69,7 @@ public sealed class StatusIndicatorState
 
     /// Every leash that is on, keyed by pairing so zoning and render range don't read as on/off. A character is
     /// null while it can't be found. Sub side uses the live length; Owner side the length it sent.
-    public IEnumerable<(Guid PairingId, IPlayerCharacter? Sub, IPlayerCharacter? Owner, float Length)> ActiveLeashes()
+    public IEnumerable<(Guid PairingId, IPlayerCharacter? Sub, IPlayerCharacter? Owner, float Length, LeashLook Look)> ActiveLeashes()
     {
         if (Plugin.ObjectTable.LocalPlayer is not { } me) yield break;
         // Pairs this client already draws from its own pairings, so a shared tag doesn't draw them twice.
@@ -78,7 +78,7 @@ public sealed class StatusIndicatorState
         if (runtimeState.MovementLockActive && follow.LeashedPairingId is { } leashedId)
         {
             var owner = follow.FollowedObjectId != 0 ? Plugin.ObjectTable.SearchById(follow.FollowedObjectId) as IPlayerCharacter : null;
-            yield return (leashedId, me, owner, follow.EffectiveLength);
+            yield return (leashedId, me, owner, follow.EffectiveLength, follow.Look);
         }
 
         foreach (var pairing in config.Pairings)
@@ -87,7 +87,7 @@ public sealed class StatusIndicatorState
             if (estimates.For(pairing) is not { Leashed: true } estimate) continue;
             // Paused on the Sub's side, so no line, even with the Sub standing right here.
             var sub = estimate.PauseInDuties && TeleportDestinations.InDuty() ? null : FindSub(pairing);
-            yield return (pairing.Id, sub, me, estimate.LeashLength);
+            yield return (pairing.Id, sub, me, estimate.LeashLength, estimate.LeashLook);
             if (sub is not null)
                 drawn.Add(sub.GameObjectId);
         }
@@ -100,7 +100,7 @@ public sealed class StatusIndicatorState
             if (Plugin.ObjectTable.SearchById(subId) is not IPlayerCharacter sub) continue;
             var ownerId = Shared.OwnerOf(subId);
             var owner = ownerId == 0 ? null : Plugin.ObjectTable.SearchById(ownerId) as IPlayerCharacter;
-            yield return (SharedLeashId(sub), sub, owner, status.LeashLength!.Value);
+            yield return (SharedLeashId(sub), sub, owner, status.LeashLength!.Value, status.Look ?? LeashLook.Default);
         }
     }
 

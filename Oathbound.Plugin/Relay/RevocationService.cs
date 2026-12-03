@@ -293,6 +293,7 @@ public sealed class RevocationService
             pairing.Rulebook = new();
             pairing.CatalogDelivery = new();
             pairing.ClearCharacters();
+            config.Collars.ForgetPairing(pairing.Id);
             config.SaveNow();
             PairingRevoked?.Invoke();
         }
@@ -318,6 +319,7 @@ public sealed class RevocationService
         pairing.Rulebook = new();
         pairing.CatalogDelivery = new();
         pairing.ClearCharacters();
+        config.Collars.ForgetPairing(pairing.Id);
         PairingRevoked?.Invoke();
         config.SaveNow();
         Plugin.Log.Information($"Pairing ended locally: a valid signed revocation (sequence {revocation.Sequence}, reason \"{revocation.Reason}\") was observed from the paired peer.");

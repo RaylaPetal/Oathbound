@@ -157,6 +157,22 @@ public sealed class WorldStrokeRenderer : IDisposable
         return Math.Clamp(near / MathF.Max(distance, 1f), min, max);
     }
 
+    public static unsafe Vector3? CameraPosition()
+    {
+        var camera = FFXIVClientStructs.FFXIV.Client.Graphics.Scene.CameraManager.Instance();
+        if (camera == null || camera->CurrentCamera == null) return null;
+        var p = camera->CurrentCamera->Position;
+        return new Vector3(p.X, p.Y, p.Z);
+    }
+
+    /// How many pixels `span` (a world offset across the view) covers on screen at `at`; 0 when off screen.
+    public static float ProjectedPixels(Vector3 at, Vector3 span)
+    {
+        if (!Plugin.GameGui.WorldToScreen(at, out var a) || !Plugin.GameGui.WorldToScreen(at + span, out var b))
+            return 0f;
+        return Vector2.Distance(a, b);
+    }
+
     /// Sag is half the spare length (sqrt(L^2 - d^2) / 2): slack when close, straight at the full length.
     /// Capped so the midpoint stays `minClearance` above `groundY`.
     public static void SagCurve(Span<Vector3> output, Vector3 a, Vector3 b, float length, float groundY, float minClearance)

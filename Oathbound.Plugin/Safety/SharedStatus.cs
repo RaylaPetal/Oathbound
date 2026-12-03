@@ -3,12 +3,13 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
+using Oathbound.Plugin.Config;
 
 namespace Oathbound.Plugin.Safety;
 
-/// What a Sub's `oathbound` SimpleHeels tag says: `1;g;r;l=<yalms>;o=<owner hash>`. Fields come in any order, an
+/// What a Sub's `oathbound` SimpleHeels tag says: `1;g;r;l=<yalms>;o=<owner hash>;s=<type>.<metal>.<handle>`. Fields come in any order, an
 /// unknown field is skipped, and an unknown version makes the whole tag unreadable.
-public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength, string? OwnerHash)
+public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength, string? OwnerHash, LeashLook? Look = null)
 {
     public const string TagKey = "oathbound";
     private const string Version = "1";
@@ -28,6 +29,8 @@ public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength
             parts.Add($"l={length.ToString(CultureInfo.InvariantCulture)}");
             if (OwnerHash is not null)
                 parts.Add($"o={OwnerHash}");
+            if (Look is not null)
+                parts.Add($"s={Look.Format()}");
         }
         return string.Join(';', parts);
     }
@@ -42,6 +45,7 @@ public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength
         bool gagged = false, restrained = false;
         int? length = null;
         string? owner = null;
+        LeashLook? look = null;
         foreach (var part in parts[1..])
         {
             if (part == "g") gagged = true;
@@ -51,8 +55,10 @@ public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength
                 length = l;
             else if (part.StartsWith("o=", StringComparison.Ordinal) && part.Length == 10)
                 owner = part[2..].ToLowerInvariant();
+            else if (part.StartsWith("s=", StringComparison.Ordinal))
+                look = LeashLook.TryParse(part[2..]);
         }
-        var status = new SharedStatus(gagged, restrained, length, length is null ? null : owner);
+        var status = new SharedStatus(gagged, restrained, length, length is null ? null : owner, length is null ? null : look);
         return status.Gagged || status.Restrained || status.Leashed ? status : null;
     }
 
@@ -73,11 +79,13 @@ public sealed record SharedStatus(bool Gagged, bool Restrained, int? LeashLength
             new SharedStatus(true, false, null, null),
             new SharedStatus(false, true, 10, hash),
             new SharedStatus(true, true, 3, null),
+            new SharedStatus(false, false, 4, hash, new LeashLook(LeashType.Cuffs, "gold", "red")),
         };
         foreach (var c in cases)
             if (TryParse(c.Format()) != c)
                 throw new InvalidOperationException($"SharedStatus round trip failed for {c}");
-        if (TryParse("2;g") is not null || TryParse("1") is not null || TryParse("1;g;zz=9")?.Gagged != true)
+        if (TryParse("2;g") is not null || TryParse("1") is not null || TryParse("1;g;zz=9")?.Gagged != true
+            || TryParse("1;l=3;s=plug.purpleish.red")?.Look is not null)
             throw new InvalidOperationException("SharedStatus parsing self-check failed.");
     }
 #endif

@@ -310,7 +310,7 @@ public sealed class CodePairingService
             Preview = null;
 
             // Must run on the main thread (MoodlesIpc touches the object table).
-            if (state.Direction == PairingDirection.SubSide && config.Permissions.Collar && config.Collar.IsConfigured)
+            if (state.Direction == PairingDirection.SubSide && config.Permissions.Collar && collar.DefaultFor(state.PairingId) is not null)
                 await Plugin.Framework.RunOnFrameworkThread(() => collar.ForceApply(state.PairingId)).ConfigureAwait(false);
 
             Notice = null;

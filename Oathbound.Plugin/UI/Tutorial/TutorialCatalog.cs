@@ -163,7 +163,7 @@ public static class TutorialCatalog
         ["collar"] =
         [
             Help("collar", "Your Sub's collar - a piece of their gear that only you can take off."),
-            new("Commands", "Lock the collar on, or unlock it. While locked, it survives your Sub's safeword - only you or unpairing removes it.", S("collarQuick"), n => n.Module("collar")),
+            new("Commands", "Pick one of the collars your Sub made for you, then lock it on, or unlock it. While locked, it survives your Sub's safeword - only you or unpairing removes it.", S("collarQuick"), n => n.Module("collar")),
         ],
         ["follow"] =
         [
@@ -316,9 +316,8 @@ public static class TutorialCatalog
         ["collar"] =
         [
             Help("collar", "Your collar - a piece of gear your Owner can lock on you."),
-            new("Collar item", "The gear piece that is your collar.", S("collarItem"), n => n.Module("collar")),
-            new("Ring", "An optional left-hand ring that locks and unlocks together with your collar.", S("collarRing"), n => n.Module("collar")),
-            new("Collar moodle", "A status to show while the collar is locked.", S("collarMoodle"), n => n.Module("collar")),
+            new("Collars", "Each collar is a Neck item and an optional ring, with dyes and a moodle. Name it, and choose which of your Owners may use it - one for each Owner, or one for all.", S("collarPresets"), n => n.Module("collar")),
+            new("Default collar per Owner", "The collar each Owner's plain \"collar lock\" and your pairing put on.", S("collarDefaults"), n => n.Module("collar")),
         ],
         ["follow"] =
         [

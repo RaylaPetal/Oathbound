@@ -128,6 +128,10 @@ public sealed class FollowCommand
 
     public Guid? LeashedPairingId => state == LeashState.Released ? null : ownerPairingId;
 
+    /// What the engaged leash looks like, as the Owner chose it; a type the Sub stops allowing becomes the Chain.
+    public LeashLook Look => look.Type != LeashType.Chain && !config.Permissions.AllowsLeash(look.Type) ? look with { Type = LeashType.Chain } : look;
+    private LeashLook look = LeashLook.Default;
+
     /// Turns on the duty pause for the leash already running, without re-engaging it.
     public void PauseInDuties()
     {
@@ -179,7 +183,7 @@ public sealed class FollowCommand
     }
 
     /// Re-leashing the same Owner keeps the leash and its state, taking only the new length and moodle.
-    public bool Engage(PairingState? source, int lengthYalms, string? moodleOverride = null, bool pauseInDuties = false)
+    public bool Engage(PairingState? source, int lengthYalms, string? moodleOverride = null, bool pauseInDuties = false, LeashLook? leashLook = null)
     {
         var peerName = source?.PeerName;
         if (!movementLock.IsSteerAvailable || source is null || string.IsNullOrEmpty(peerName))
@@ -200,6 +204,7 @@ public sealed class FollowCommand
 
         requestedLength = lengthYalms;
         this.pauseInDuties = pauseInDuties;
+        look = leashLook ?? LeashLook.Default;
         if (state == LeashState.Released)
         {
             followedObjectId = owner.GameObjectId;

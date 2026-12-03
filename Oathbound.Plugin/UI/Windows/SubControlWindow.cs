@@ -290,7 +290,12 @@ public sealed class SubControlWindow : Window, IDisposable
 
         if (collarLocked)
             DrawReleaseRow("Collar unlock", "collar unlock");
-        DrawSendRow("Collar lock", "collar lock");
+        var pairing = plugin.Configuration.GetActivePairing() is { Direction: PairingDirection.OwnerSide } p ? p : null;
+        if (pairing?.PeerCollars is { Count: > 0 })
+            DrawSendRow("Collar lock", CollarPicker.LockCommand(pairing),
+                trailing: () => CollarPicker.Draw(plugin, pairing, "subControl", Layout.Scaled(180)));
+        else
+            DrawSendRow("Collar lock", pairing is null ? "collar lock" : CollarPicker.LockCommand(pairing));
     }
 
     /// Discrete, one-shot commands only - no intensity/duration control.

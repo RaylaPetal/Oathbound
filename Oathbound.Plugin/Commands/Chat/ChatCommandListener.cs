@@ -642,12 +642,20 @@ public sealed class ChatCommandListener : IDisposable
                 : LocalTestResult.Fail("Collar unlock failed - nothing was locked by this pairing.", "tried to unlock your collar, but they hadn't locked it", code: RefusalCode.Other);
         }
 
-        if (rest.Equals("lock", StringComparison.OrdinalIgnoreCase))
+        var (verb, presetId) = SplitFirstToken(rest);
+        if (verb.Equals("lock", StringComparison.OrdinalIgnoreCase))
         {
+            presetId = presetId.Trim();
             // Always supersedes whichever pairing owned the collar before.
-            return collar.ForceApply(sourcePairing.Id)
-                ? LocalTestResult.Ok("Collar applied and locked.", "locked your collar on")
-                : LocalTestResult.Fail("Collar apply failed - no collar item configured.", "tried to lock your collar on, but no collar item is set up", code: RefusalCode.Other);
+            var result = collar.ForceApply(sourcePairing.Id, presetId.Length == 0 ? null : presetId);
+            var name = collar.CurrentPreset?.Name ?? "collar";
+            return result switch
+            {
+                CollarApplyResult.Applied => LocalTestResult.Ok($"Collar \"{name}\" applied and locked.", $"locked your {name} on"),
+                CollarApplyResult.NotAllowed => LocalTestResult.Fail("Collar apply refused - that collar doesn't exist or isn't one this Owner may use.", "tried to lock a collar on you that isn't one of theirs", code: RefusalCode.Unknown),
+                CollarApplyResult.NoCollar => LocalTestResult.Fail("Collar apply failed - no collar set up for this Owner.", "tried to lock your collar on, but no collar is set up for them", code: RefusalCode.Other),
+                _ => LocalTestResult.Fail("Collar apply failed - a collar slot couldn't be locked.", "tried to lock your collar on, but it couldn't be put on", code: RefusalCode.Failed),
+            };
         }
 
         return NotUnderstood($"Unrecognized \"collar\" override \"{rest}\" - expected \"lock\" or \"unlock\".");
@@ -953,8 +961,8 @@ public sealed class ChatCommandListener : IDisposable
             return LocalTestResult.Ok($"\"{alias}\" matched unlock-outfit.", "unlocked your outfit");
         }
 
-        // `leash [duty:pause] [length:N] [moodle:"..."]`: stripped from the end, moodle first.
-        var leashRest = DutyPauseOption.Strip(LengthOption.Strip(MoodleOption.Strip(alias, out var leashMoodle), out var leashLength), out var leashDutyPause);
+        // `leash [style:..] [duty:pause] [length:N] [moodle:"..."]`: stripped from the end, moodle first.
+        var leashRest = LeashLookOption.Strip(DutyPauseOption.Strip(LengthOption.Strip(MoodleOption.Strip(alias, out var leashMoodle), out var leashLength), out var leashDutyPause), out var leashLook);
         if (Matches(leashRest, ControlWords.Leash))
         {
             // A refused leash is reported back so the Owner's client doesn't show one that never engaged.
@@ -963,7 +971,15 @@ public sealed class ChatCommandListener : IDisposable
                 NotifyLeashRefused(sourcePairing);
                 return LocalTestResult.Fail("Follow permission is not enabled.", "tried to leash you - Follow is turned off", code: RefusalCode.Permission);
             }
-            if (follow.Engage(sourcePairing, leashLength ?? LengthOption.DefaultYalms, leashMoodle, leashDutyPause))
+            // Never swapped for another type: the Owner asked for this one.
+            if (leashLook is { } asked && !permissions.AllowsLeash(asked.Type))
+            {
+                if (follow.LeashedPairingId != sourcePairing?.Id)
+                    NotifyLeashRefused(sourcePairing);
+                var typeName = LeashPalette.TypeLabel(asked.Type);
+                return LocalTestResult.Fail($"{typeName} leash isn't allowed.", $"tried to put a {typeName.ToLowerInvariant()} leash on you - you haven't allowed it", code: RefusalCode.Permission);
+            }
+            if (follow.Engage(sourcePairing, leashLength ?? LengthOption.DefaultYalms, leashMoodle, leashDutyPause, leashLook))
                 return LocalTestResult.Ok($"\"{alias}\" matched leash-engage ({follow.EffectiveLength:0} yalms).", $"leashed you ({follow.EffectiveLength:0} yalms)");
             NotifyLeashRefused(sourcePairing);
             return LocalTestResult.Fail("Leash engage failed - movement lock is unavailable, or no Owner to follow.", "tried to leash you, but the leash couldn't engage", code: RefusalCode.Failed);

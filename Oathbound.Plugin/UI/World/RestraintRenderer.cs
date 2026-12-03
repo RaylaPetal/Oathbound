@@ -11,8 +11,8 @@ namespace Oathbound.Plugin.UI;
 /// with no animation. Never touches the restraint itself.
 public sealed class RestraintRenderer
 {
-    private const int RingPoints = 12;
-    private const int ChainSegments = 8;
+    internal const int RingPoints = 12;
+    internal const int ChainSegments = 8;
 
     // Fractions of torso length (neck to waist), so cuffs fit every race and height.
     private const float WristRadius = 0.10f;
@@ -38,7 +38,7 @@ public sealed class RestraintRenderer
     private readonly Vector3[] ankleChain = new Vector3[ChainSegments + 1];
     private readonly Vector3[] link = new Vector3[ChainSegments + 1];
 
-    private readonly record struct Cuff(Vector3 Center, Vector3 Axis, float Radius);
+    internal readonly record struct Cuff(Vector3 Center, Vector3 Axis, float Radius);
 
     public RestraintRenderer(PluginConfig config, StatusIndicatorState state, WorldStrokeRenderer strokes)
     {
@@ -79,9 +79,7 @@ public sealed class RestraintRenderer
 
     private void DrawCharacter(WorldStrokeRenderer.Batch batch, ICharacter sub, BoneLocator.Pose pose, CuffSet cuffs)
     {
-        var torso = pose.TryGetWorld(BoneLocator.Neck, out var neck) && pose.TryGetWorld(BoneLocator.Waist, out var waist)
-            ? Vector3.Distance(neck, waist) : 0f;
-        if (torso < 0.05f) torso = FallbackTorso;
+        var torso = TorsoOf(pose);
 
         var color = WorldStrokeRenderer.Color(config.RestraintColor, config.RestraintBrightness, config.RestraintOpacity);
         var groundY = sub.Position.Y;
@@ -91,8 +89,7 @@ public sealed class RestraintRenderer
 
         if (cuffs.HasFlag(CuffSet.Wrists))
         {
-            if (TryCuff(pose, BoneLocator.LeftArm.Forearm, BoneLocator.LeftArm.Hand, torso * WristRadius, torso * WristOffset, out var left)
-                && TryCuff(pose, BoneLocator.RightArm.Forearm, BoneLocator.RightArm.Hand, torso * WristRadius, torso * WristOffset, out var right))
+            if (TryWrists(pose, torso, out var left, out var right))
             {
                 DrawPair(batch, left, right, wristChain, groundY, color);
                 wristsDrawn = true;
@@ -125,13 +122,32 @@ public sealed class RestraintRenderer
 
     private void DrawPair(WorldStrokeRenderer.Batch batch, Cuff left, Cuff right, Vector3[] chain, float groundY, uint color)
     {
-        DrawRing(batch, left, color);
-        DrawRing(batch, right, color);
+        DrawRing(batch, left, color, ring);
+        DrawRing(batch, right, color, ring);
+        WristChain(left, right, chain, groundY);
+        batch.Stroke(chain, color, ChainThickness(chain[ChainSegments / 2]));
+    }
+
+    /// Shared with the handcuffs leash, which clips to this chain's middle, so both compute the same points.
+    internal static bool TryWrists(BoneLocator.Pose pose, float torso, out Cuff left, out Cuff right)
+    {
+        right = default;
+        return TryCuff(pose, BoneLocator.LeftArm.Forearm, BoneLocator.LeftArm.Hand, torso * WristRadius, torso * WristOffset, out left)
+            && TryCuff(pose, BoneLocator.RightArm.Forearm, BoneLocator.RightArm.Hand, torso * WristRadius, torso * WristOffset, out right);
+    }
+
+    /// `chain` holds ChainSegments + 1 points.
+    internal static void WristChain(Cuff left, Cuff right, Vector3[] chain, float groundY)
+    {
         var a = EdgeToward(left, right.Center);
         var b = EdgeToward(right, left.Center);
         WorldStrokeRenderer.SagCurve(chain, a, b, MathF.Max(Vector3.Distance(a, b) * ChainSlack, MinChainLength), groundY, ChainClearance);
-        batch.Stroke(chain, color, ChainThickness((a + b) / 2f));
     }
+
+    /// The torso length the cuffs are sized by, the same way for both renderers.
+    internal static float TorsoOf(BoneLocator.Pose pose) =>
+        pose.TryGetWorld(BoneLocator.Neck, out var neck) && pose.TryGetWorld(BoneLocator.Waist, out var waist) && Vector3.Distance(neck, waist) is var t && t >= 0.05f
+            ? t : FallbackTorso;
 
     /// The joint's own bone gives the anchor; the bone above it gives the limb's direction.
     private static bool TryCuff(BoneLocator.Pose pose, string upper, string joint, float radius, float offset, out Cuff cuff)
@@ -145,7 +161,8 @@ public sealed class RestraintRenderer
         return true;
     }
 
-    private void DrawRing(WorldStrokeRenderer.Batch batch, Cuff cuff, uint color)
+    /// `ring` holds RingPoints points.
+    internal static void DrawRing(WorldStrokeRenderer.Batch batch, Cuff cuff, uint color, Vector3[] ring)
     {
         var (u, v) = Basis(cuff.Axis);
         for (var i = 0; i < RingPoints; i++)
@@ -172,5 +189,5 @@ public sealed class RestraintRenderer
         return (u, Vector3.Cross(axis, u));
     }
 
-    private static float ChainThickness(Vector3 at) => WorldStrokeRenderer.Thickness(at, 18f, 1.2f, 4f);
+    internal static float ChainThickness(Vector3 at) => WorldStrokeRenderer.Thickness(at, 18f, 1.2f, 4f);
 }

@@ -258,14 +258,16 @@ public sealed class CatalogAutoSync
             (pendingRedelivery.ContainsKey(p.Id) || (pendingChange.ContainsKey(p.Id) && UploadWindowOpen(p, now)))).ToList();
         if (due.Count == 0) return;
 
-        if (!catalogSync.TryBuildBoundedExport(out var exportText, out var exportError, out var nothingToShare))
+        // Each Owner's catalog lists only their own collars, so it's built per pairing.
+        var anyNotReady = false;
+        foreach (var pairing in due)
         {
-            // Not retried every second: the first scan saves the catalog, which marks it dirty again.
-            if (!nothingToShare)
-                Plugin.Log.Warning(exportError ?? "Catalog export exceeded a local size limit; not published.");
-            var code = nothingToShare ? MailboxStatusCodes.NotScanned : MailboxStatusCodes.TooLarge;
-            foreach (var pairing in due)
+            if (!catalogSync.TryBuildBoundedExport(pairing, out var exportText, out var exportError, out var nothingToShare))
             {
+                // Not retried every second: the first scan saves the catalog, which marks it dirty again.
+                if (!nothingToShare)
+                    Plugin.Log.Warning(exportError ?? "Catalog export exceeded a local size limit; not published.");
+                var code = nothingToShare ? MailboxStatusCodes.NotScanned : MailboxStatusCodes.TooLarge;
                 pendingChange.TryRemove(pairing.Id, out _);
                 pendingRedelivery.TryRemove(pairing.Id, out _);
                 pairing.LastPublishAttemptUnixSeconds = new DateTimeOffset(now).ToUnixTimeSeconds();
@@ -275,20 +277,18 @@ public sealed class CatalogAutoSync
                     : "Your catalog is too large to share - narrow the scanned folders below.";
                 pairing.NextPublishRetryUnixSeconds = 0;
                 statuses.SetSenderStatus(pairing, pairing.CatalogDelivery, MailboxNames.Catalog, code, 0, backgroundToken());
+                anyNotReady = true;
+                continue;
             }
-            config.SaveDisplayState();
-            return;
-        }
-        var digest = RelayCrypto.Sha256Hex(exportText);
-
-        foreach (var pairing in due)
-        {
+            var digest = RelayCrypto.Sha256Hex(exportText);
             pendingChange.TryRemove(pairing.Id, out _);
             var redelivery = pendingRedelivery.TryRemove(pairing.Id, out var afterReject);
             if (!redelivery && digest == pairing.LastPublishedCatalogDigest)
                 continue; // Saves that didn't change the export, or a change that was reverted.
             Publish(pairing, exportText, digest, redelivery, redelivery && afterReject);
         }
+        if (anyNotReady)
+            config.SaveDisplayState();
     }
 
     /// A change waiting to go out to this pairing, and when the upload interval lets it.

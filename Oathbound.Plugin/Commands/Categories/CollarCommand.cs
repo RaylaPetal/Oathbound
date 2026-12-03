@@ -1,13 +1,14 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Oathbound.Plugin.Config;
 using Oathbound.Plugin.Safety;
 using Glamourer.Api.Enums;
 
 namespace Oathbound.Plugin.Commands;
 
-/// The Sub's configured collar (Neck item and/or left ring), applied at pairing acceptance or by the Owner's
-/// `collar lock`. Both pieces lock under one SlotLockManager owner, so they're applied and released together.
+/// The Sub's collar presets (Neck item and/or left ring each), one applied at pairing acceptance or by an Owner's
+/// `collar lock`. A preset's pieces lock under one SlotLockManager owner, so they're applied and released together.
 public sealed class CollarCommand
 {
     /// PanicHandler keeps this owner's lock through panic.
@@ -62,13 +63,23 @@ public sealed class CollarCommand
         if (now < nextRestoreTicks)
             return;
         nextRestoreTicks = now + RestoreRetryMs;
-        if (ForceApply(pairingId))
+        if (config.Collars.Find(config.CollarLockedPresetId) is { } locked && Lock(pairingId, locked))
             Plugin.Log.Information("Collar lock restored.");
     }
 
+    /// The locked preset, else the one the owning pairing would get; it stays assigned after an unlock.
+    public CollarPreset? CurrentPreset =>
+        config.Collars.Find(config.CollarLockedPresetId)
+        ?? (config.CollarOwningPairingId is { } id ? DefaultFor(id) : null);
+
+    public CollarPreset? DefaultFor(Guid pairingId) =>
+        config.Collars.DefaultFor(pairingId, config.FindPairingById(pairingId)?.DefaultCollarPresetId);
+
+    public bool IsLockedPreset(string presetId) => runtimeState.CollarForceLocked && config.CollarLockedPresetId == presetId;
+
     /// The Sub's assigned moodle, else Oathbound's Collared when turned on.
     private Guid? EffectiveMoodleId =>
-        Guid.TryParse(config.Collar.MoodleStatusId, out var assigned) ? assigned : moodles.BuiltinId(BuiltinMoodleKind.Collared);
+        Guid.TryParse(CurrentPreset?.MoodleStatusId, out var assigned) ? assigned : moodles.BuiltinId(BuiltinMoodleKind.Collared);
 
     /// Released through the ledger's collar source, so only this one status is removed.
     private void ApplyAssignedMoodle()
@@ -78,83 +89,116 @@ public sealed class CollarCommand
             moodles.Ledger.Hold(AttachedMoodleLedger.CollarSource, statusId);
     }
 
-    /// Undyed. Refused while locked, so the item can't be swapped out from under the lock.
-    public bool ConfigureFromItem(ulong itemId)
+    /// Adds or replaces a preset. Refused for the locked preset, and for a change that would drop the pairing that
+    /// locked it.
+    public bool SavePreset(CollarPreset edited)
     {
-        if (slotLocks.HasLock(Owner))
+        if (IsLockedPreset(edited.Id))
+            return false;
+        if (string.IsNullOrWhiteSpace(edited.Name) || !edited.IsConfigured || config.Collars.NameTaken(edited.Name, edited.Id))
             return false;
 
-        config.Collar.ItemId = itemId;
-        config.Collar.Stain = 0;
-        config.Collar.Stain2 = 0;
+        edited.Name = edited.Name.Trim();
+        var index = config.Collars.Presets.FindIndex(p => p.Id == edited.Id);
+        if (index >= 0)
+            config.Collars.Presets[index] = edited;
+        else
+            config.Collars.Presets.Add(edited);
         config.Save();
         return true;
     }
 
-    public void ClearConfiguredCollar()
+    public bool DeletePreset(string presetId)
     {
-        if (slotLocks.HasLock(Owner))
-            return;
-
-        config.Collar.ItemId = null;
-        config.Collar.Stain = 0;
-        config.Collar.Stain2 = 0;
-        config.Save();
-    }
-
-    /// Undyed. Refused while locked, like the Neck item.
-    public bool ConfigureRingFromItem(ulong itemId)
-    {
-        if (slotLocks.HasLock(Owner))
+        if (IsLockedPreset(presetId))
             return false;
-
-        config.Collar.RingItemId = itemId;
-        config.Collar.RingStain = 0;
-        config.Collar.RingStain2 = 0;
+        if (config.Collars.Presets.RemoveAll(p => p.Id == presetId) == 0)
+            return false;
+        foreach (var pairing in config.Pairings.Where(p => p.DefaultCollarPresetId == presetId))
+            pairing.DefaultCollarPresetId = null;
         config.Save();
         return true;
     }
 
-    public void ClearConfiguredRing()
+    public void SetDefault(PairingState pairing, string? presetId)
     {
-        if (slotLocks.HasLock(Owner))
-            return;
-
-        config.Collar.RingItemId = null;
-        config.Collar.RingStain = 0;
-        config.Collar.RingStain2 = 0;
+        pairing.DefaultCollarPresetId = presetId;
         config.Save();
     }
 
-    /// Always takes over as the collar-owning pairing; only one pairing can hold the collar slots.
-    /// One TryLock for both pieces, so a conflict on either slot locks neither.
-    public bool ForceApply(Guid pairingId)
+    /// Who may use a preset. The pairing that locked it is never dropped while it's locked.
+    public bool SetAccess(string presetId, bool allOwners, IEnumerable<Guid> pairingIds)
     {
-        var collar = config.Collar;
-        if (!collar.IsConfigured)
+        if (config.Collars.Find(presetId) is not { } preset)
             return false;
+        var ids = pairingIds.Distinct().ToList();
+        if (IsLockedPreset(presetId) && config.CollarOwningPairingId is { } owner && !allOwners && !ids.Contains(owner))
+            return false;
+        preset.AllOwners = allOwners;
+        preset.PairingIds = ids;
+        config.Save();
+        return true;
+    }
 
+    /// Applies the named preset, or the pairing's default when `presetId` is null; never falls back to another preset.
+    public CollarApplyResult ForceApply(Guid pairingId, string? presetId = null)
+    {
+        CollarPreset? preset;
+        if (presetId is null)
+        {
+            preset = DefaultFor(pairingId);
+            if (preset is null)
+                return CollarApplyResult.NoCollar;
+        }
+        else
+        {
+            preset = config.Collars.Find(presetId);
+            if (preset is null || !preset.IsConfigured || !preset.UsableBy(pairingId))
+                return CollarApplyResult.NotAllowed;
+        }
+        return Lock(pairingId, preset) ? CollarApplyResult.Applied : CollarApplyResult.Failed;
+    }
+
+    /// Always takes over as the collar-owning pairing; only one pairing and one preset hold the collar slots.
+    /// One TryLock for both pieces, so a conflict on either slot locks neither; a slot the earlier preset held and
+    /// this one doesn't is released only after the new pieces are on.
+    private bool Lock(Guid pairingId, CollarPreset preset)
+    {
         var pieces = new Dictionary<ApiEquipSlot, SlotLockValue>();
-        if (collar.ItemId is { } neckItem)
-            pieces[ApiEquipSlot.Neck] = new SlotLockValue(neckItem, collar.Stain, collar.Stain2);
-        if (collar.RingItemId is { } ringItem)
-            pieces[ApiEquipSlot.LFinger] = new SlotLockValue(ringItem, collar.RingStain, collar.RingStain2);
+        if (preset.ItemId is { } neckItem)
+            pieces[ApiEquipSlot.Neck] = new SlotLockValue(neckItem, preset.Stain, preset.Stain2);
+        if (preset.RingItemId is { } ringItem)
+            pieces[ApiEquipSlot.LFinger] = new SlotLockValue(ringItem, preset.RingStain, preset.RingStain2);
+        if (pieces.Count == 0)
+            return false;
+
+        var heldBefore = slotLocks.HasLock(Owner);
         // A lost game's penalty yields to the collar; the slot is bare again if the collar comes off first.
         if (!slotLocks.TryLock(Owner, pieces, [Games.StripService.PenaltyOwner]))
         {
             // TryLock doesn't roll back a Glamourer failure on the second slot; don't leave half a collar locked.
-            if (!runtimeState.CollarForceLocked && slotLocks.HasLock(Owner))
+            if (!heldBefore && slotLocks.HasLock(Owner))
                 slotLocks.Release(Owner);
             return false;
         }
 
+        var dropped = CollarSlots.Where(slot => !pieces.ContainsKey(slot) && slotLocks.LockOwner(slot) == Owner).ToList();
+        if (dropped.Count > 0)
+            slotLocks.ReleaseSlots(Owner, dropped);
+
+        var previousMoodle = EffectiveMoodleId;
         config.CollarOwningPairingId = pairingId;
+        config.CollarLockedPresetId = preset.Id;
         config.Save();
         runtimeState.CollarForceLocked = true;
+        if (previousMoodle != EffectiveMoodleId)
+            moodles.Ledger.Release(AttachedMoodleLedger.CollarSource);
         ApplyAssignedMoodle();
 
         return true;
     }
+
+    private static readonly ApiEquipSlot[] CollarSlots = [ApiEquipSlot.Neck, ApiEquipSlot.LFinger];
 
     /// Ignored unless `pairingId` owns the collar. The moodle keeps reasserting, since it tracks the pairing.
     public bool ForceUnlock(Guid pairingId)
@@ -166,6 +210,7 @@ public sealed class CollarCommand
 
         slotLocks.Release(Owner);
         config.CollarOwningPairingId = null;
+        config.CollarLockedPresetId = null;
         config.Save();
         runtimeState.CollarForceLocked = false;
 
@@ -182,8 +227,11 @@ public sealed class CollarCommand
         }
 
         config.CollarOwningPairingId = null;
+        config.CollarLockedPresetId = null;
         config.Save();
 
         moodles.Ledger.Release(AttachedMoodleLedger.CollarSource);
     }
 }
+
+public enum CollarApplyResult { Applied, NoCollar, NotAllowed, Failed }

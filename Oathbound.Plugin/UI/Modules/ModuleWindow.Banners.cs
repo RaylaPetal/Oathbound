@@ -70,7 +70,7 @@ public sealed partial class ModuleWindow
                 return BannerLine(plugin.ToyControlCommand.CurrentStatus is { } toy ? $"{toy.IntensityPercent}% - {toy.Description}" : null,
                     state.ToyControlForceLocked ? "locked by your Owner" : null);
             case "collar":
-                return BannerLine(state.CollarForceLocked ? $"Collar locked by {PeerName(plugin.Configuration.CollarOwningPairingId, "your Owner")}" : null);
+                return BannerLine(state.CollarForceLocked ? $"{plugin.CollarCommand.CurrentPreset?.Name ?? "Collar"} locked by {PeerName(plugin.Configuration.CollarOwningPairingId, "your Owner")}" : null);
             case "follow":
                 var follow = plugin.FollowCommand;
                 return BannerLine(follow.IsLeashed ? $"Leashed to {PeerName(follow.LeashedPairingId, "your Owner")}, {follow.EffectiveLength:0} yalms" : null,
@@ -152,7 +152,8 @@ public sealed partial class ModuleWindow
             {
                 if (plugin.OwnerCollarStatus.For(pairing) is not { } status)
                     return false;
-                return BannerLine($"Collar {status.State}", OwnerCollarStatusStore.IsStale(status) ? "not checked in lately" : null);
+                var name = status.State != Relay.CollarStatusReporter.Unlocked ? plugin.OwnerStatusEstimates.ForBanner(pairing)?.LastCollarName(pairing) : null;
+                return BannerLine(name is null ? $"Collar {status.State}" : $"{name} {status.State}", OwnerCollarStatusStore.IsStale(status) ? "not checked in lately" : null);
             }, "Reported by your Sub's client.");
             return;
         }

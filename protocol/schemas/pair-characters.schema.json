@@ -62,7 +62,7 @@
         "unlinked": { "type": "array", "maxItems": 20, "items": { "$ref": "#/$defs/character" } },
         "current": { "oneOf": [{ "type": "integer", "minimum": 0 }, { "type": "null" }] },
         "accepted": { "type": "array", "maxItems": 32, "items": { "$ref": "#/$defs/character" } },
-        "features": { "description": "What this client supports; \"receipts\" means it sends and reads apply receipts (constants.json peerMessage.receipts).", "type": "array", "items": { "enum": ["receipts"] }, "uniqueItems": true }
+        "features": { "description": "What this client supports; \"receipts\" means it sends and reads apply receipts (constants.json peerMessage.receipts); \"leashtypes\" means it understands the leash's style: option, and each \"leash-<type>\" is a leash type its Sub allows besides the chain.", "type": "array", "items": { "enum": ["receipts", "leashtypes", "leash-nipples", "leash-plug", "leash-cuffs"] }, "uniqueItems": true }
       }
     }
   }

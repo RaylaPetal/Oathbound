@@ -73,6 +73,7 @@ public sealed class Plugin : IDalamudPlugin
     public CustomizePresetPickerWindow CustomizePresetPickerWindow { get; }
     public CommandPickerWindow CommandPickerWindow { get; }
     public ItemPickerWindow ItemPickerWindow { get; }
+    public LeashPickerWindow LeashPickerWindow { get; }
     public FavoritesWindow FavoritesWindow { get; }
     public SnapshotOverlay Snapshot { get; }
     private QuickAccessMenuHost QuickAccessMenuHost { get; }
@@ -157,6 +158,9 @@ public sealed class Plugin : IDalamudPlugin
     public StatusIndicatorState StatusIndicators { get; }
     private readonly WorldStrokeRenderer worldStrokes;
     private readonly LeashRenderer leashRenderer;
+#if DEBUG
+    internal LeashRenderer DebugLeashRenderer => leashRenderer;
+#endif
     private readonly RestraintRenderer restraintRenderer;
     private readonly CageRenderer cageRenderer;
     private readonly LeashTravelWatcher leashTravelWatcher;
@@ -370,9 +374,11 @@ public sealed class Plugin : IDalamudPlugin
         CustomizePresetPickerWindow = new CustomizePresetPickerWindow(this);
         CommandPickerWindow = new CommandPickerWindow(this);
         ItemPickerWindow = new ItemPickerWindow(this);
+        LeashPickerWindow = new LeashPickerWindow(this);
         FavoritesWindow = new FavoritesWindow(this);
         AchievementToastWindow = new AchievementToastWindow(this);
         QuickAccessMenuHost = new QuickAccessMenuHost(this);
+        UI.QuickAccessMenu.ActiveOwnerPairing = () => Configuration.GetActivePairing() is { Direction: PairingDirection.OwnerSide } pairing ? pairing : null;
         RecoveryCodeWindow = new RecoveryCodeWindow(this);
         ChatWindow = new ChatWindow(this);
         Snapshot = new SnapshotOverlay(this);
@@ -399,6 +405,7 @@ public sealed class Plugin : IDalamudPlugin
         WindowSystem.AddWindow(CustomizePresetPickerWindow);
         WindowSystem.AddWindow(CommandPickerWindow);
         WindowSystem.AddWindow(ItemPickerWindow);
+        WindowSystem.AddWindow(LeashPickerWindow);
         WindowSystem.AddWindow(FavoritesWindow);
         WindowSystem.AddWindow(AchievementToastWindow);
         WindowSystem.AddWindow(QuickAccessMenuHost);
@@ -809,6 +816,24 @@ public sealed class Plugin : IDalamudPlugin
         {
             Configuration.MigrateRulesOnlyCuffsToDrawn();
             Configuration.Version = 7;
+            changed = true;
+        }
+        if (Configuration.Version < 8)
+        {
+            Configuration.MigrateLegacyCollar();
+            Configuration.Version = 8;
+            changed = true;
+        }
+        if (Configuration.Version < 9)
+        {
+            Configuration.MigrateLeashColorToChain();
+            Configuration.Version = 9;
+            changed = true;
+        }
+        if (Configuration.Version < 10)
+        {
+            Configuration.MigrateLeashColorToPalette();
+            Configuration.Version = 10;
             changed = true;
         }
         var now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();

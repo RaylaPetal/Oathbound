@@ -62,6 +62,11 @@ public sealed class CatalogSyncService
 
     private const string AliasExportPrefix = "COLLAR-ALIAS-V1|";
 
+    /// Written before every known header: older Owners only switch section on a known header, so its lines would
+    /// otherwise land in the section before it and fail that section's parsing. Not required in a snapshot.
+    private const string CollarsHeader = "## COLLARS";
+    private const string CollarExportPrefix = "COLLAR-V1|";
+
     private static readonly string[] KnownHeaders =
     [
         TitleAliasesHeader, WardrobeHeader, WardrobeAliasesHeader, GestureHeader, GestureAliasesHeader,
@@ -211,6 +216,9 @@ public sealed class CatalogSyncService
         var previousMadeAt = pairing?.LastAppliedCatalogCreatedAt ?? 0;
         if (pairing is not null && madeAt > previousMadeAt)
             pairing.LastAppliedCatalogCreatedAt = madeAt;
+        var previousCollars = pairing?.PeerCollars;
+        if (pairing is not null)
+            pairing.PeerCollars = ParseCollarLines(sections);
 
         try
         {
@@ -227,7 +235,10 @@ public sealed class CatalogSyncService
             Restore(config.GestureMapping.PeerCatalogs, sourcePairIdHash, oldGestureCatalog);
             Restore(config.RestraintMapping.PeerCatalogs, sourcePairIdHash, oldRestraintCatalog);
             if (pairing is not null)
+            {
                 pairing.LastAppliedCatalogCreatedAt = previousMadeAt;
+                pairing.PeerCollars = previousCollars;
+            }
             return new CatalogSnapshotResult(0, 0, 0, duplicates, $"Could not save the imported snapshot: {ex.Message}");
         }
         // Only once saved, so a failed save that puts the old list back still finds its pictures.
@@ -273,10 +284,12 @@ public sealed class CatalogSyncService
 
     /// The time only moves when the content does, so an unchanged catalog keeps the same text and digest (the Sub
     /// republishes on a digest change). File and mailbox exports differ in how pictures travel, so each has its own.
-    private string Preamble(string body, PictureMode pictures)
+    /// Each Owner's export has its own collars, so each pairing keeps its own stamp; a shared one would change on
+    /// every build and republish forever.
+    private string Preamble(string body, PictureMode pictures, PairingState? forPairing)
     {
         var digest = Relay.RelayCrypto.Sha256Hex(Encoding.UTF8.GetBytes(body));
-        var key = pictures.ToString();
+        var key = forPairing is null ? pictures.ToString() : $"{pictures}:{forPairing.Id:N}";
         if (!config.CatalogContentStamps.TryGetValue(key, out var stamp) || stamp.Digest != digest)
         {
             config.CatalogContentStamps[key] = stamp = new CatalogContentStamp { Digest = digest, ChangedAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() };
@@ -392,9 +405,11 @@ public sealed class CatalogSyncService
 
     /// Every header is emitted even when empty, so a cleared category isn't misread as "section absent".
     /// Pictures go inline for a catalog file; a relay publish carries references to the relay's picture store instead.
-    public string BuildExport(PictureMode pictures = PictureMode.Inline)
+    /// `forPairing` lists that Owner's collars; without one (a file) only collars every Owner may use.
+    public string BuildExport(PictureMode pictures = PictureMode.Inline, PairingState? forPairing = null)
     {
         var sb = new StringBuilder();
+        AppendSection(sb, CollarsHeader, ExportCollarLines(forPairing));
         AppendSection(sb, TitleAliasesHeader, ExportCategoryAliasEntries(CustomTriggerActionKind.Title, config.Aliases.Titles.Select(a => new AliasExportEntry(a.Alias, DescribeTitleAlias(a)) { Command = SharedPresetCommands.Title(a) })).Select(EncodeAliasEntry));
         AppendSection(sb, WardrobeHeader, outfit.ExportNames());
         AppendSection(sb, WardrobeAliasesHeader, ExportCategoryAliasEntries(CustomTriggerActionKind.Outfit, config.Aliases.Outfits.Select(a => new AliasExportEntry(a.Alias, DescribeOutfitAlias(a), a.DesignName) { Command = SharedPresetCommands.Outfit(a, config), Moodle = SharedPresetCommands.MoodleName(a.AttachedMoodle) })).Select(EncodeAliasEntry));
@@ -406,15 +421,16 @@ public sealed class CatalogSyncService
         AppendSection(sb, RestraintsAliasesHeader, ExportCategoryAliasEntries(CustomTriggerActionKind.Restraint, RestraintWordEntries()).Select(EncodeAliasEntry));
         AppendSection(sb, BundlesHeader, ExportBundleEntries().Select(EncodeAliasEntry));
         var body = sb.ToString();
-        return Preamble(body, pictures) + body;
+        return Preamble(body, pictures, forPairing) + body;
     }
 
     /// `nothingToShare`: nothing scanned yet and no entries at all - a fresh install's empty catalog, which must not go
     /// out (it would start the upload interval and clear the Owner's lists). A scanned-but-empty catalog still goes.
-    public bool TryBuildBoundedExport(out string export, out string? error, out bool nothingToShare)
+    public bool TryBuildBoundedExport(PairingState forPairing, out string export, out string? error, out bool nothingToShare)
     {
-        export = BuildExport(PictureMode.Reference);
-        nothingToShare = !config.CatalogScans.Any && export.Split('\n').All(line => line.Length == 0 || KnownHeaders.Contains(line));
+        export = BuildExport(PictureMode.Reference, forPairing);
+        nothingToShare = !config.CatalogScans.Any && export.Split('\n').All(line => line.Length == 0 || KnownHeaders.Contains(line)
+            || line == CollarsHeader || line.StartsWith(CollarExportPrefix, StringComparison.Ordinal));
         if (nothingToShare)
         {
             export = "";
@@ -490,6 +506,41 @@ public sealed class CatalogSyncService
             });
     private static string DescribeMoodleAlias(MoodlesAliasDefinition a) => $"Moodle: {MoodlesTextFormat.StripMarkup(a.StatusName)}";
     private static string DescribeCustomTrigger(CustomTriggerDefinition a) => $"Custom Trigger: {string.Join(", ", a.Actions.Select(CustomTriggerCommand.Summarize))}";
+
+    private IEnumerable<string> ExportCollarLines(PairingState? forPairing)
+    {
+        var presets = forPairing is null
+            ? config.Collars.Presets.Where(p => p.IsConfigured && p.AllOwners)
+            : config.Collars.UsableBy(forPairing.Id);
+        var defaultId = forPairing is null ? null : config.Collars.DefaultFor(forPairing.Id, forPairing.DefaultCollarPresetId)?.Id;
+        return presets.Select(p => $"{CollarExportPrefix}{p.Id}|{(p.Id == defaultId ? 1 : 0)}|{Relay.RelayCrypto.Base64UrlEncode(Encoding.UTF8.GetBytes(p.Name))}");
+    }
+
+    /// Null when there's no collars section (an older Sub); a malformed line drops only the collars, never the snapshot.
+    private static List<PeerCollarEntry>? ParseCollarLines(Dictionary<string, List<string>> sections)
+    {
+        if (!sections.TryGetValue(CollarsHeader, out var lines))
+            return null;
+        var collars = new List<PeerCollarEntry>();
+        foreach (var line in lines)
+        {
+            var parts = line.StartsWith(CollarExportPrefix, StringComparison.Ordinal) ? line[CollarExportPrefix.Length..].Split('|') : [];
+            if (parts.Length != 3 || parts[0].Length != 32 || !parts[0].All(Uri.IsHexDigit))
+                return new();
+            try
+            {
+                var name = Encoding.UTF8.GetString(Relay.RelayCrypto.Base64UrlDecode(parts[2])).Trim();
+                if (name.Length == 0)
+                    return new();
+                collars.Add(new PeerCollarEntry { Id = parts[0], Name = name, IsDefault = parts[1] == "1" });
+            }
+            catch (FormatException)
+            {
+                return new();
+            }
+        }
+        return collars;
+    }
 
     private static string EncodeAliasEntry(AliasExportEntry entry) =>
         AliasExportPrefix + Convert.ToBase64String(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(entry)));
@@ -645,7 +696,7 @@ public sealed class CatalogSyncService
         foreach (var rawLine in text.Split('\n'))
         {
             var line = rawLine.TrimEnd('\r');
-            if (KnownHeaders.Contains(line))
+            if (KnownHeaders.Contains(line) || line == CollarsHeader)
             {
                 current = result[line] = new List<string>();
                 continue;

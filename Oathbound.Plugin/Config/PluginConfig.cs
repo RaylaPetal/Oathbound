@@ -139,6 +139,27 @@ public class PairingState
     /// Records at or below this are stale or replayed and are ignored.
     public long LastAppliedPeerRecordSeq { get; set; }
 
+    /// Sub side: the collar preset this Owner's bare `collar lock` and pairing acceptance apply. Null or no longer usable
+    /// falls back to the first preset this Owner may use.
+    public string? DefaultCollarPresetId { get; set; }
+
+    /// Owner side: the collars the Sub's latest catalog offered. Null = that catalog had no collars section (older Sub).
+    public List<PeerCollarEntry>? PeerCollars { get; set; }
+
+    /// Owner side: the collar last picked in the collar picker, by preset id.
+    public string? LastPickedCollarId { get; set; }
+
+    /// Owner side: the Sub's allowed leash types beyond the Chain, from their character record. Null = their version
+    /// doesn't know leash types, so they only get a bare `leash`.
+    public List<string>? PeerLeashTypes { get; set; }
+
+    /// Owner side: the leash look last equipped for this Sub, formatted as on the wire.
+    public string? LastLeashLook { get; set; }
+    public bool AskLeashLook { get; set; }
+
+    public bool PeerAllowsLeash(LeashType type) =>
+        type == LeashType.Chain || PeerLeashTypes?.Contains(LeashPalette.TypeWord(type)) == true;
+
     /// Live relay frames this install sent on this pairing; the next uses max(this + 1, unix ms) so a config restored
     /// from a backup can't reuse a number the peer already accepted.
     public long OutgoingFrameSeq { get; set; }
@@ -656,10 +677,29 @@ public static class FixedActionIds
     public const string StopAnimation = "stopAnimation";
 }
 
-/// Whether it's locked lives in SlotLockManager, not here.
+/// The pre-preset single collar. Read once by Plugin.MigrateConfiguration into a preset, never written back.
 [Serializable]
 public class CollarState
 {
+    public ulong? ItemId { get; set; }
+    public byte Stain { get; set; }
+    public byte Stain2 { get; set; }
+    public ulong? RingItemId { get; set; }
+    public byte RingStain { get; set; }
+    public byte RingStain2 { get; set; }
+    public string? MoodleStatusId { get; set; }
+    public string? MoodleStatusName { get; set; }
+
+    public bool IsConfigured => ItemId is not null || RingItemId is not null;
+}
+
+/// One of the Sub's collars. Whether it's locked lives in SlotLockManager and PluginConfig.CollarLockedPresetId.
+[Serializable]
+public class CollarPreset
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string Name { get; set; } = "";
+
     public ulong? ItemId { get; set; }
     public byte Stain { get; set; }
     public byte Stain2 { get; set; }
@@ -669,15 +709,62 @@ public class CollarState
     public byte RingStain { get; set; }
     public byte RingStain2 { get; set; }
 
-    /// Optional; follows the collar's lifecycle in CollarCommand.
     public string? MoodleStatusId { get; set; }
     public string? MoodleStatusName { get; set; }
+
+    /// False limits it to PairingIds.
+    public bool AllOwners { get; set; } = true;
+    public List<Guid> PairingIds { get; set; } = new();
 
     public bool HasNeckItem => ItemId is not null;
     public bool HasRing => RingItemId is not null;
     public bool IsConfigured => HasNeckItem || HasRing;
     public bool HasMoodleAssigned => MoodleStatusId is not null;
+
+    public bool UsableBy(Guid pairingId) => AllOwners || PairingIds.Contains(pairingId);
+
+    public CollarPreset Clone() => new()
+    {
+        Id = Id, Name = Name, ItemId = ItemId, Stain = Stain, Stain2 = Stain2,
+        RingItemId = RingItemId, RingStain = RingStain, RingStain2 = RingStain2,
+        MoodleStatusId = MoodleStatusId, MoodleStatusName = MoodleStatusName,
+        AllOwners = AllOwners, PairingIds = new List<Guid>(PairingIds),
+    };
 }
+
+/// Owner side: a collar the Sub offered this Owner. Only the id is ever sent back.
+[Serializable]
+public class PeerCollarEntry
+{
+    public string Id { get; set; } = "";
+    public string Name { get; set; } = "";
+    public bool IsDefault { get; set; }
+}
+
+[Serializable]
+public class CollarSettings
+{
+    public List<CollarPreset> Presets { get; set; } = new();
+
+    public CollarPreset? Find(string? id) => id is null ? null : Presets.FirstOrDefault(p => p.Id == id);
+
+    public IEnumerable<CollarPreset> UsableBy(Guid pairingId) => Presets.Where(p => p.IsConfigured && p.UsableBy(pairingId));
+
+    /// The pairing's chosen default while that Owner may still use it, else the first preset they may use.
+    public CollarPreset? DefaultFor(Guid pairingId, string? chosenId) =>
+        Find(chosenId) is { } chosen && chosen.IsConfigured && chosen.UsableBy(pairingId) ? chosen : UsableBy(pairingId).FirstOrDefault();
+
+    public bool NameTaken(string name, string? exceptId) =>
+        Presets.Any(p => p.Id != exceptId && string.Equals(p.Name.Trim(), name.Trim(), StringComparison.OrdinalIgnoreCase));
+
+    public void ForgetPairing(Guid pairingId)
+    {
+        foreach (var preset in Presets)
+            preset.PairingIds.Remove(pairingId);
+    }
+}
+
+public enum LeashStyle { Chain, Line }
 
 public enum WornRestraintKind { Device, Catalog, AdHoc }
 
@@ -758,6 +845,18 @@ public class PermissionSet
     public bool Gesture { get; set; }
 
     public bool Follow { get; set; }
+    /// Leash types beyond the Chain, each its own consent; all also need Follow.
+    public bool LeashNipples { get; set; }
+    public bool LeashPlug { get; set; }
+    public bool LeashCuffs { get; set; }
+
+    public bool AllowsLeash(LeashType type) => type switch
+    {
+        LeashType.Nipples => LeashNipples,
+        LeashType.Plug => LeashPlug,
+        LeashType.Cuffs => LeashCuffs,
+        _ => true,
+    };
 
     public bool Collar { get; set; }
     public bool Moodles { get; set; }
@@ -1131,7 +1230,7 @@ public class RestraintCatalogExportEntry
 [Serializable]
 public class PluginConfig : IPluginConfiguration
 {
-    public int Version { get; set; } = 7;
+    public int Version { get; set; } = 10;
 
     public PluginRole Role { get; set; } = PluginRole.Sub;
 
@@ -1200,6 +1299,9 @@ public class PluginConfig : IPluginConfiguration
     /// At most one pairing can hold the Neck-slot lock.
     public Guid? CollarOwningPairingId { get; set; }
 
+    /// The preset the owning pairing locked; null while unlocked.
+    public string? CollarLockedPresetId { get; set; }
+
     /// Migration-only: the pre-multi-pairing field, read once by Plugin.MigrateConfiguration then nulled.
     public PairingState? Pairing { get; set; }
 
@@ -1227,7 +1329,13 @@ public class PluginConfig : IPluginConfiguration
     public MoodlesMapping MoodlesMapping { get; set; } = new();
     public CatalogScanState CatalogScans { get; set; } = new();
 
-    public CollarState Collar { get; set; } = new();
+    public CollarSettings Collars { get; set; } = new();
+
+    // Set-only: the single collar older versions saved, read once by Plugin.MigrateConfiguration.
+    [Newtonsoft.Json.JsonProperty("Collar")]
+    private CollarState? InlineLegacyCollar { set => LegacyCollar = value; }
+
+    internal CollarState? LegacyCollar;
 
     public List<SlotLockEntry> SlotLocks { get; set; } = new();
 
@@ -1266,12 +1374,26 @@ public class PluginConfig : IPluginConfiguration
 
     public bool ShowLeashLine { get; set; } = true;
 
+    public LeashStyle LeashStyle { get; set; } = LeashStyle.Chain;
+
+    /// Owner side: what the leash picker preselects. The leash's colours are the Owner's, drawn the same everywhere.
+    public string DefaultLeashMetal { get; set; } = "steel";
+    public string DefaultLeashHandle { get; set; } = LeashPalette.DefaultHandle;
+
+    /// Sub side: off publishes a nipple chain or plug leash to synced bystanders as a chain from the neck.
+    public bool ShowIntimateLeashesToOthers { get; set; }
+
+    /// The Line style's default.
     public static readonly Vector3 DefaultLeashColor = new(0.68f, 0.07f, 0.10f);
+    /// The Chain style's default: dark iron, lifted toward grey by the link highlights.
+    public static readonly Vector3 DefaultChainColor = new(0.33f, 0.34f, 0.37f);
+
+    public static Vector3 DefaultColorFor(LeashStyle style) => style == LeashStyle.Line ? DefaultLeashColor : DefaultChainColor;
     public const float MinLeashBrightness = 0.2f;
     /// Never fully transparent; hiding the line is what ShowLeashLine is for.
     public const float MinLeashOpacity = 0.2f;
 
-    public Vector3 LeashColor { get; set; } = DefaultLeashColor;
+    public Vector3 LeashColor { get; set; } = DefaultChainColor;
     public float LeashBrightness { get; set; } = 1f;
     public float LeashOpacity { get; set; } = 1f;
 
@@ -1565,6 +1687,39 @@ public class PluginConfig : IPluginConfiguration
     }
 
     /// A rules-only restraint's cuffs are always drawn; ones saved before that existed carry no Drawn flag.
+    /// A leash still on the old crimson default, untouched, becomes the chain's dark iron; a chosen colour stays.
+    public void MigrateLeashColorToChain()
+    {
+        if (LeashColor == DefaultLeashColor && LeashBrightness >= 1f && LeashOpacity >= 1f)
+            LeashColor = DefaultChainColor;
+    }
+
+    /// A chosen leash colour becomes the Owner's default metal, the closest picker metal to it.
+    public void MigrateLeashColorToPalette()
+    {
+        if (LeashColor != DefaultChainColor && LeashColor != DefaultLeashColor)
+            DefaultLeashMetal = LeashPalette.NearestMetal(LeashColor);
+    }
+
+    /// The single collar becomes preset "Collar" for every Owner; a lock held on it carries over to that preset.
+    public void MigrateLegacyCollar()
+    {
+        if (LegacyCollar is { IsConfigured: true } legacy && Collars.Presets.Count == 0)
+        {
+            var preset = new CollarPreset
+            {
+                Name = "Collar",
+                ItemId = legacy.ItemId, Stain = legacy.Stain, Stain2 = legacy.Stain2,
+                RingItemId = legacy.RingItemId, RingStain = legacy.RingStain, RingStain2 = legacy.RingStain2,
+                MoodleStatusId = legacy.MoodleStatusId, MoodleStatusName = legacy.MoodleStatusName,
+            };
+            Collars.Presets.Add(preset);
+            if (CollarForceLocked && CollarOwningPairingId is not null)
+                CollarLockedPresetId = preset.Id;
+        }
+        LegacyCollar = null;
+    }
+
     public void MigrateRulesOnlyCuffsToDrawn()
     {
         foreach (var rule in RestraintMapping.Devices.Values.SelectMany(d => d.Rules).Where(r => CuffSets.IsCuff(r.Kind)))

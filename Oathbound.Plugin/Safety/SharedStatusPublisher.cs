@@ -43,8 +43,11 @@ public sealed class SharedStatusPublisher : IDisposable
         var current = status.Get(me);
         int? length = null;
         string? owner = null;
+        LeashLook? look = null;
         if (current.Leashed)
         {
+            // Intimate leashes show as a chain from the collar unless the Sub chose to show them.
+            look = follow.Look is { IsIntimate: true } intimate && !config.ShowIntimateLeashesToOthers ? intimate with { Type = LeashType.Chain } : follow.Look;
             length = Math.Clamp((int)MathF.Round(follow.EffectiveLength), 1, 100);
             if (follow.LeashedPairingId is { } id && config.FindPairingById(id) is { PeerName: { } name, PeerWorld: { } world } pairing)
             {
@@ -52,7 +55,7 @@ public sealed class SharedStatusPublisher : IDisposable
                 owner = SharedStatus.OwnerHashOf(followed?.Name ?? name, followed?.World ?? world);
             }
         }
-        Write(new SharedStatus(current.Gagged, current.Restrained, length, owner).Format());
+        Write(new SharedStatus(current.Gagged, current.Restrained, length, owner, look).Format());
     }
 
     private void Write(string? value)

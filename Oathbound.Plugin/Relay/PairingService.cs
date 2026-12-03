@@ -83,6 +83,7 @@ public sealed class PairingService
         pairing.Rulebook = new();
         pairing.CatalogDelivery = new();
         pairing.ClearCharacters();
+        config.Collars.ForgetPairing(pairing.Id);
         config.SaveNow();
         PairingEnded?.Invoke();
         // Ending an unrelated pairing never touches the collar.
@@ -129,6 +130,7 @@ public sealed class PairingService
         pairing.Rulebook = new();
         pairing.CatalogDelivery = new();
         pairing.ClearCharacters();
+        config.Collars.ForgetPairing(pairing.Id);
         config.SaveNow();
         PairingEnded?.Invoke();
         if (config.CollarOwningPairingId == pairing.Id)

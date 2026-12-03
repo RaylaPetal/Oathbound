@@ -17,7 +17,7 @@ public static class CommandDescriber
             "title" => Title(rest),
             "outfit" => Outfit(rest),
             "gesture" => Gesture(rest),
-            "collar" => rest.ToLowerInvariant() switch { "lock" => "lock collar", "unlock" => "unlock collar", _ => null },
+            "collar" => rest.ToLowerInvariant().Split(' ')[0] switch { "lock" => "lock collar", "unlock" => "unlock collar", _ => null },
             "moodle" => Moodle(rest),
             "restraint" => Restraint(rest),
             "toy" => Toy(rest),

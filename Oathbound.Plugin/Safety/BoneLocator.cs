@@ -18,6 +18,8 @@ public static unsafe class BoneLocator
     public const string Head = "j_kao";
     public const string UpperChest = "j_sebo_c";
     public const string Waist = "j_kosi";
+    public const string LeftBreast = "j_mune_l";
+    public const string RightBreast = "j_mune_r";
 
     public readonly record struct LegBones(string Hip, string Knee, string Ankle);
     public static readonly LegBones LeftLeg = new("j_asi_a_l", "j_asi_c_l", "j_asi_d_l");

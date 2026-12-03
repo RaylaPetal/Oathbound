@@ -142,10 +142,10 @@ public sealed partial class ModuleWindow : Window, IDisposable
                 if (isOwner)
                 {
                     OwnerStatusView.Draw(plugin);
-                    TwoColumns("followColumns", () => DrawFollowQuickSectionBody(canSend), () => DrawLeashLineSection(plugin.Configuration));
+                    TwoColumns("followColumns", () => DrawFollowQuickSectionBody(canSend), () => DrawLeashLineSection(plugin.Configuration, isOwner: true));
                 }
                 else
-                    TwoColumns("followColumns", DrawFollowLeashModule, () => DrawLeashLineSection(plugin.Configuration));
+                    TwoColumns("followColumns", DrawFollowLeashModule, () => DrawLeashLineSection(plugin.Configuration, isOwner: false));
                 break;
             case "sync":
                 DrawSyncTab(isOwner);
