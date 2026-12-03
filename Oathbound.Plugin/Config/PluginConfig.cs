@@ -845,18 +845,6 @@ public class PermissionSet
     public bool Gesture { get; set; }
 
     public bool Follow { get; set; }
-    /// Leash types beyond the Chain, each its own consent; all also need Follow.
-    public bool LeashNipples { get; set; }
-    public bool LeashPlug { get; set; }
-    public bool LeashCuffs { get; set; }
-
-    public bool AllowsLeash(LeashType type) => type switch
-    {
-        LeashType.Nipples => LeashNipples,
-        LeashType.Plug => LeashPlug,
-        LeashType.Cuffs => LeashCuffs,
-        _ => true,
-    };
 
     public bool Collar { get; set; }
     public bool Moodles { get; set; }

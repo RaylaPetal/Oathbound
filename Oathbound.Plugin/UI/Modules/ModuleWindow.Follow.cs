@@ -162,21 +162,11 @@ public sealed partial class ModuleWindow
         }
 
         var supportsTypes = pairing.PeerLeashTypes is not null;
-        yield return new("Leash", $"The leash Leash puts on {pairing.PeerName}. Each type other than Chain needs their permission.", _ =>
+        yield return new("Leash", $"The leash Leash puts on {pairing.PeerName}.", _ =>
         {
             var look = LeashPickerWindow.Remembered(config, pairing);
-            foreach (var type in Enum.GetValues<LeashType>())
-            {
-                if (type != LeashType.Chain) ImGui.SameLine();
-                var allowed = supportsTypes ? pairing.PeerAllowsLeash(type) : type == LeashType.Chain;
-                using (ImRaii.Disabled(!allowed))
-                    if (ImGui.RadioButton($"{LeashPalette.TypeLabel(type)}##ownerLeashType", look.Type == type))
-                        SaveLeashLook(config, pairing, look with { Type = type });
-                if (!allowed && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                    ImGui.SetTooltip(supportsTypes
-                        ? $"{pairing.PeerName} hasn't allowed the {LeashPalette.TypeLabel(type).ToLowerInvariant()} leash."
-                        : $"{pairing.PeerName}'s version of Oathbound only shows the chain.");
-            }
+            if (LeashPickerWindow.TypeRadios("ownerLeashType", look.Type, type => LeashPickerWindow.UnavailableReason(pairing, type)) is { } picked)
+                SaveLeashLook(config, pairing, look with { Type = picked });
         });
         yield return new("Metal", "Your Sub sees the colours you pick.", _ =>
         {
@@ -241,12 +231,8 @@ public sealed partial class ModuleWindow
             renderer.DebugTarget = null;
 
         var look = renderer.DebugLook;
-        foreach (var type in Enum.GetValues<LeashType>())
-        {
-            if (type != LeashType.Chain) ImGui.SameLine();
-            if (ImGui.RadioButton($"{LeashPalette.TypeLabel(type)}##debugLeashType", look.Type == type))
-                look = look with { Type = type };
-        }
+        if (LeashPickerWindow.TypeRadios("debugLeashType", look.Type) is { } picked)
+            look = look with { Type = picked };
         var metal = look.Metal;
         var handle = look.Handle;
         if (LeashPickerWindow.Swatches("debugMetal", LeashPalette.Metals.Keys, LeashPalette.Metals, ref metal, LeashPalette.MetalLabel))

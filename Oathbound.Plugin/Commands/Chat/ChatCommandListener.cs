@@ -971,14 +971,6 @@ public sealed class ChatCommandListener : IDisposable
                 NotifyLeashRefused(sourcePairing);
                 return LocalTestResult.Fail("Follow permission is not enabled.", "tried to leash you - Follow is turned off", code: RefusalCode.Permission);
             }
-            // Never swapped for another type: the Owner asked for this one.
-            if (leashLook is { } asked && !permissions.AllowsLeash(asked.Type))
-            {
-                if (follow.LeashedPairingId != sourcePairing?.Id)
-                    NotifyLeashRefused(sourcePairing);
-                var typeName = LeashPalette.TypeLabel(asked.Type);
-                return LocalTestResult.Fail($"{typeName} leash isn't allowed.", $"tried to put a {typeName.ToLowerInvariant()} leash on you - you haven't allowed it", code: RefusalCode.Permission);
-            }
             if (follow.Engage(sourcePairing, leashLength ?? LengthOption.DefaultYalms, leashMoodle, leashDutyPause, leashLook))
                 return LocalTestResult.Ok($"\"{alias}\" matched leash-engage ({follow.EffectiveLength:0} yalms).", $"leashed you ({follow.EffectiveLength:0} yalms)");
             NotifyLeashRefused(sourcePairing);

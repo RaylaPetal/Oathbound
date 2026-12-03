@@ -64,13 +64,11 @@ public sealed class CharacterRecordService
         return true;
     }
 
-    /// Sub side only: an Owner never needs to know its own permissions.
-    private IEnumerable<string> AllowedLeashFeatures() =>
-        new[] { LeashType.Nipples, LeashType.Plug, LeashType.Cuffs }
-            .Where(config.Permissions.AllowsLeash)
-            .Select(t => CharacterRecord.LeashTypePrefix + LeashPalette.TypeWord(t));
+    /// Every type, always: the Follow permission covers them all. 0.3.6.0 declared only the types its Sub allowed, and
+    /// Owners still honour that list.
+    private static readonly string[] LeashFeatures =
+        [.. new[] { LeashType.Nipples, LeashType.Plug, LeashType.Cuffs }.Select(t => CharacterRecord.LeashTypePrefix + LeashPalette.TypeWord(t))];
 
-    private string? publishedLeashFeatures;
 
     public bool CanUnlink(MyCharacter character) =>
         character.State != MyCharacterState.Linked || config.LinkedCharacters.Count() > 1 || !config.ActivePairings.Any();
@@ -121,12 +119,6 @@ public sealed class CharacterRecordService
 
     public void OnFrameworkUpdate(CancellationToken ct)
     {
-        // A changed leash permission goes out at once, so the Owner's picker stops offering it.
-        var leashFeatures = string.Join(',', AllowedLeashFeatures());
-        if (publishedLeashFeatures is not null && publishedLeashFeatures != leashFeatures)
-            dirty = true;
-        publishedLeashFeatures = leashFeatures;
-
         if (!Plugin.ClientState.IsLoggedIn)
         {
             wasLoggedIn = false;
@@ -215,7 +207,7 @@ public sealed class CharacterRecordService
                 Accepted = pairing.Direction == PairingDirection.SubSide
                     ? pairing.ConfirmedCharacters.Select(CharacterRecordEntry.From).ToList()
                     : null,
-                Features = [CharacterRecord.ReceiptsFeature, CharacterRecord.LeashTypesFeature, .. AllowedLeashFeatures()],
+                Features = [CharacterRecord.ReceiptsFeature, CharacterRecord.LeashTypesFeature, .. LeashFeatures],
             };
             var key = CharacterRecordCrypto.DeriveKey(ownKey, PeerKey(pairing), pairing.PairIdHash!, pairing.PairEpoch);
             try

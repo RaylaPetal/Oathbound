@@ -57,6 +57,12 @@ public sealed class LeashPickerWindow : Window
             && !rest.Contains("style:", StringComparison.OrdinalIgnoreCase);
     }
 
+    /// Only an older Sub limits the types: one without types gets the chain, and 0.3.6.0 gated each type separately.
+    internal static string? UnavailableReason(PairingState pairing, LeashType type) =>
+        pairing.PeerLeashTypes is null
+            ? type == LeashType.Chain ? null : $"{pairing.PeerName}'s version of Oathbound only shows the chain."
+            : pairing.PeerAllowsLeash(type) ? null : $"{pairing.PeerName} needs to update Oathbound for the {LeashPalette.TypeLabel(type).ToLowerInvariant()} leash.";
+
     internal static LeashLook ToSend(PluginConfig config, PairingState pairing) =>
         Remembered(config, pairing) is var look && pairing.PeerAllowsLeash(look.Type) ? look : look with { Type = LeashType.Chain };
 
@@ -90,7 +96,8 @@ public sealed class LeashPickerWindow : Window
         {
             var t = Types[i];
             if (i % 2 == 1) ImGui.SameLine();
-            var allowed = supportsTypes ? target.PeerAllowsLeash(t) : t == LeashType.Chain;
+            var reason = UnavailableReason(target, t);
+            var allowed = reason is null;
             using (ImRaii.Disabled(!allowed))
             using (ImRaii.PushColor(ImGuiCol.Button, Theme.Accent, t == type))
             {
@@ -98,9 +105,7 @@ public sealed class LeashPickerWindow : Window
                     type = t;
             }
             if (!allowed && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
-                ImGui.SetTooltip(supportsTypes
-                    ? $"{target.PeerName} hasn't allowed the {LeashPalette.TypeLabel(t).ToLowerInvariant()} leash."
-                    : $"{target.PeerName}'s version of Oathbound only shows the chain.");
+                ImGui.SetTooltip(reason);
         }
         if (!supportsTypes)
             Status.Line(StatusKind.Info, $"{target.PeerName}'s version of Oathbound only shows the chain - it's sent as a plain leash.");
@@ -132,6 +137,33 @@ public sealed class LeashPickerWindow : Window
         if (plugin.SendCommand(target, command).Failure is { } failure)
             SendNotice.Failed(OwnerSendFeedback.Explain(failure), "The leash couldn't be sent.");
         IsOpen = false;
+    }
+
+    /// One radio per type, wrapping onto the next line when the row runs out of room. Returns the clicked type.
+    internal static LeashType? TypeRadios(string id, LeashType selected, Func<LeashType, string?>? disabledReason = null)
+    {
+        LeashType? clicked = null;
+        var available = ImGui.GetContentRegionAvail().X;
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var used = 0f;
+        foreach (var type in Types)
+        {
+            var label = LeashPalette.TypeLabel(type);
+            var width = ImGui.GetFrameHeight() + ImGui.GetStyle().ItemInnerSpacing.X + ImGui.CalcTextSize(label).X;
+            if (used > 0f && used + spacing + width <= available)
+            {
+                ImGui.SameLine();
+                used += spacing + width;
+            }
+            else used = width;
+            var reason = disabledReason?.Invoke(type);
+            using (ImRaii.Disabled(reason is not null))
+                if (ImGui.RadioButton($"{label}##{id}{type}", selected == type))
+                    clicked = type;
+            if (reason is not null && ImGui.IsItemHovered(ImGuiHoveredFlags.AllowWhenDisabled))
+                ImGui.SetTooltip(reason);
+        }
+        return clicked;
     }
 
     /// True when the selection changed.

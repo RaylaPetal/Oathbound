@@ -24,7 +24,7 @@ public sealed class CharacterRecord
     [JsonPropertyName("features"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] public List<string>? Features { get; set; }
 
     public const string ReceiptsFeature = "receipts";
-    /// Understands the leash's `style:` option; each allowed type beyond the Chain is its own `leash-<type>` entry.
+    /// Understands the leash's `style:` option; each type beyond the Chain it accepts is its own `leash-<type>` entry.
     public const string LeashTypesFeature = "leashtypes";
     public const string LeashTypePrefix = "leash-";
 }

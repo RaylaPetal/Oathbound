@@ -129,7 +129,7 @@ public sealed class FollowCommand
     public Guid? LeashedPairingId => state == LeashState.Released ? null : ownerPairingId;
 
     /// What the engaged leash looks like, as the Owner chose it; a type the Sub stops allowing becomes the Chain.
-    public LeashLook Look => look.Type != LeashType.Chain && !config.Permissions.AllowsLeash(look.Type) ? look with { Type = LeashType.Chain } : look;
+    public LeashLook Look => look;
     private LeashLook look = LeashLook.Default;
 
     /// Turns on the duty pause for the leash already running, without re-engaging it.
