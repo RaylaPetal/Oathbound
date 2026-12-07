@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Glamourer.Api.Enums;
 using Oathbound.Plugin.Config;
+using Oathbound.Plugin.Safety;
 
 namespace Oathbound.Plugin.Commands;
 
@@ -18,6 +20,11 @@ public sealed class CommandComposer
     public string ComposeLeashTravel(TeleportTarget target) => $"{ControlWords.Leash} {LeashTravelWord} {target.ToPayload()}";
 
     public const string LeashTravelWord = "travel";
+
+    public string OutfitStrip(ApiEquipSlot slot) => $"outfit strip {GearSlots.WireWord(slot)}";
+
+    /// Null dresses every stripped slot.
+    public string OutfitDress(ApiEquipSlot? slot) => $"outfit dress {(slot is { } one ? GearSlots.WireWord(one) : "all")}";
 
     /// `gesture stop` ends a held animation on the Sub.
     public const string StopGestureWord = "stop";

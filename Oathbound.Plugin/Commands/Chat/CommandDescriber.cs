@@ -1,5 +1,6 @@
 using System;
 using Oathbound.Plugin.Config;
+using Oathbound.Plugin.Safety;
 
 namespace Oathbound.Plugin.Commands;
 
@@ -52,6 +53,9 @@ public static class CommandDescriber
         return verb.ToLowerInvariant() switch
         {
             "unlock" => "unlock outfit",
+            "strip" when GearSlots.TryParseWireWord(payload.Trim(), out var stripped) => $"strip {GearSlots.SlotName(stripped)}",
+            "dress" when payload.Trim().Equals("all", StringComparison.OrdinalIgnoreCase) => "dress all",
+            "dress" when GearSlots.TryParseWireWord(payload.Trim(), out var dressed) => $"dress {GearSlots.SlotName(dressed)}",
             "wear" when payload.Length > 0 => $"wear outfit {Name(payload)}{Locked(seconds)}",
             "lock" when payload.Length > 0 => $"lock outfit {Name(payload)}{Locked(seconds)}",
             _ => null,

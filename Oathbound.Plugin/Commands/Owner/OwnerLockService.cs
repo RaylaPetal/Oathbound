@@ -4,7 +4,7 @@ using Oathbound.Plugin.Config;
 
 namespace Oathbound.Plugin.Commands;
 
-/// Ends the Owner's title, outfit and moodle locks when their timers run out or the pairing that set them ends, and
+/// Ends the Owner's title, outfit, strip and moodle locks when their timers run out or the pairing that set them ends, and
 /// keeps locked moodles on. Waits, like restraint timers, until the character can be changed.
 public sealed class OwnerLockService
 {
@@ -42,8 +42,10 @@ public sealed class OwnerLockService
             if (Expired(outfitLock.ExpiresAtUtc, now))
                 outfit.ExpireLock();
             else if (PairingGone(outfitLock.ByPairingId))
-                outfit.ForceUnlock();
+                outfit.ForceUnlock(includeStrips: false);
         }
+        if (locks.OutfitStrips.Count > 0)
+            outfit.ReleaseStripsWhere(id => PairingGone(id));
         foreach (var moodleLock in locks.Moodles.Where(l => Expired(l.ExpiresAtUtc, now) || PairingGone(l.ByPairingId)).ToList())
         {
             Plugin.Log.Information($"Owner moodle lock on \"{moodleLock.Name}\" ended (timer or pairing).");

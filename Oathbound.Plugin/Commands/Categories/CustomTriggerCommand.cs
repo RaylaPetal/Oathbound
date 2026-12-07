@@ -57,7 +57,7 @@ public sealed class CustomTriggerCommand
                     // An Owner's ad-hoc bundle only has the design name, so it falls back to the name-based ForceApply.
                     var (outfitOk, _) = action.OutfitDesignId != Guid.Empty
                         ? outfit.Apply(new OutfitAliasDefinition { DesignId = action.OutfitDesignId, DesignName = action.OutfitDesignName, Locked = true })
-                        : outfit.ForceApply(action.OutfitDesignName);
+                        : outfit.ForceApply(action.OutfitDesignName, replaceStrips: false);
                     if (outfitOk)
                     {
                         effects.Outfit = true;

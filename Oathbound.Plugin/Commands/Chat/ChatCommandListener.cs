@@ -2,7 +2,9 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
+using Glamourer.Api.Enums;
 using Oathbound.Plugin.Config;
+using Oathbound.Plugin.Safety;
 using Oathbound.Plugin.Ipc;
 using Oathbound.Plugin.UI;
 using Oathbound.Plugin.Relay;
@@ -428,7 +430,7 @@ public sealed class ChatCommandListener : IDisposable
                     : LocalTestResult.Fail("Title permission is not enabled.", "tried to change your title - Title is turned off", code: RefusalCode.Permission);
             case "outfit":
                 return permissions.Outfit
-                    ? HandleForceOutfit(MoodleOption.Strip(LockTimerOption.StripSeconds(rest, out var outfitSeconds), out var outfitMoodle), outfitMoodle, LockExpiry(outfitSeconds))
+                    ? HandleForceOutfit(MoodleOption.Strip(LockTimerOption.StripSeconds(rest, out var outfitSeconds), out var outfitMoodle), outfitMoodle, LockExpiry(outfitSeconds), outfitSeconds is not null)
                     : LocalTestResult.Fail("Outfit permission is not enabled.", "tried to change your outfit - Outfit is turned off", code: RefusalCode.Permission);
             case "gesture":
                 return permissions.Gesture && config.TosAcknowledged ? HandleForceGesture(rest, sourcePairing) : LocalTestResult.Fail("Gesture permission or the automation-risk acknowledgement is not enabled.", "tried to play an animation on you - Gesture or the automation acknowledgement is off", code: RefusalCode.Permission);
@@ -503,7 +505,12 @@ public sealed class ChatCommandListener : IDisposable
 
         // Restraints first: releasing their slots can hand a slot back to the outfit, which the next step clears.
         Step("restraints", permissions.Restraints, () => restraints.ForceUnlock());
-        Step("outfit", permissions.Outfit, () => outfit.RevertToBase());
+        // The outfit before the strips: a strip on top gets the outfit's earlier piece, so one write puts it back.
+        Step("outfit", permissions.Outfit, () =>
+        {
+            outfit.RevertToBase();
+            outfit.ReleaseStrips();
+        });
         Step("title", permissions.Title, title.ForceClear);
         Step("leash", permissions.Follow, () => follow.Release(LeashEnd.OwnerRevertAll));
         Step("animation", permissions.Gesture, gesture.ResetActiveTemporary);
@@ -567,8 +574,12 @@ public sealed class ChatCommandListener : IDisposable
     private static string Until(DateTime? expiresAtUtc) =>
         expiresAtUtc is { } end ? $", locked for {RestraintLock.Format(end - DateTime.UtcNow)}" : "";
 
-    private LocalTestResult HandleForceOutfit(string rest, string? moodleOverride, DateTime? expiresAtUtc)
+    private LocalTestResult HandleForceOutfit(string rest, string? moodleOverride, DateTime? expiresAtUtc, bool hadLockTimer)
     {
+        var words = rest.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (words.Length > 0 && (words[0].Equals("strip", StringComparison.OrdinalIgnoreCase) || words[0].Equals("dress", StringComparison.OrdinalIgnoreCase)))
+            return HandleOutfitStripOrDress(words, moodleOverride is not null || hadLockTimer);
+
         if (rest.Equals("unlock", StringComparison.OrdinalIgnoreCase))
         {
             return outfit.ForceUnlock()
@@ -603,8 +614,53 @@ public sealed class ChatCommandListener : IDisposable
             return NotUnderstood("\"outfit lock\" was given no design name.");
         }
 
-        return NotUnderstood($"Unrecognized \"outfit\" override \"{rest}\" - expected \"lock <design name>\", \"wear <design name>\" or \"unlock\".");
+        return NotUnderstood($"Unrecognized \"outfit\" override \"{rest}\" - expected \"lock <design name>\", \"wear <design name>\", \"strip <slot>\", \"dress <slot|all>\" or \"unlock\".");
     }
+
+    /// `strip <slot>` / `dress <slot|all>`; there is deliberately no `strip all`.
+    private LocalTestResult HandleOutfitStripOrDress(string[] words, bool hadOptions)
+    {
+        var verb = words[0].ToLowerInvariant();
+        if (hadOptions || words.Length != 2)
+            return NotUnderstood($"\"outfit {verb}\" takes exactly one slot and no options.");
+
+        if (verb == "dress")
+        {
+            ApiEquipSlot? target = null;
+            if (!words[1].Equals("all", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!GearSlots.TryParseWireWord(words[1], out var parsed))
+                    return NotUnderstood($"\"outfit dress\" was given an unknown slot \"{words[1]}\".");
+                target = parsed;
+            }
+            var what = target is { } one ? $"your {GearSlots.SlotName(one)}" : "you";
+            return outfit.Dress(target)
+                ? LocalTestResult.Ok($"Dressed {(target is { } d ? GearSlots.SlotName(d) : "every stripped slot")}.", $"dressed {what} again")
+                : LocalTestResult.Fail("Dress did nothing - no matching slot was stripped.", $"tried to dress {what}, but nothing was stripped", code: RefusalCode.Other);
+        }
+
+        if (!GearSlots.TryParseWireWord(words[1], out var slot))
+            return NotUnderstood($"\"outfit strip\" was given an unknown slot \"{words[1]}\".");
+        var name = GearSlots.SlotName(slot);
+        var (result, detail) = outfit.Strip(slot);
+        return result switch
+        {
+            StripResult.Stripped => LocalTestResult.Ok($"Stripped {name}.", $"took off your {name}"),
+            StripResult.AlreadyStripped => LocalTestResult.Fail($"Strip {name} did nothing - it is already stripped.", $"tried to take off your {name}, but it's already off", code: RefusalCode.Other),
+            StripResult.AlreadyEmpty => LocalTestResult.Fail($"Strip {name} did nothing - nothing is worn there.", $"tried to take off your {name}, but nothing is worn there", code: RefusalCode.Other),
+            StripResult.HeldBy => LocalTestResult.Fail($"Strip {name} refused - the slot is locked by {detail}.", $"tried to take off your {name}, but your {SlotHolderLabel(detail)} holds it", code: RefusalCode.Other),
+            StripResult.Unavailable => LocalTestResult.Fail($"Strip {name} failed - Glamourer is not available.", $"tried to take off your {name}, but Glamourer isn't available", code: FailedOr(DependencyId.Glamourer)),
+            _ => LocalTestResult.Fail($"Strip {name} failed: {detail}", $"tried to take off your {name}, but it failed", code: RefusalCode.Failed),
+        };
+    }
+
+    private static string SlotHolderLabel(string? owner) => owner switch
+    {
+        CollarCommand.Owner => "collar",
+        Oathbound.Plugin.Games.StripService.PenaltyOwner => "game penalty",
+        RestraintCommand.SlotLockOwner => "restraint",
+        _ => "lock",
+    };
 
     private LocalTestResult HandleForceGesture(string rest, PairingState? sourcePairing)
     {

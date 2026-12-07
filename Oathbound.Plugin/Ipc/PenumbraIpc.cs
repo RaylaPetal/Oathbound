@@ -169,4 +169,64 @@ public sealed class PenumbraIpc : IDisposable
         try { redrawObject.Invoke(0); return true; }
         catch (Exception ex) { Plugin.Log.Error(ex, "Failed to redraw the local player after a temporary Penumbra activation."); return false; }
     }
+
+    private readonly CreateTemporaryCollection createTemporaryCollection = new(Plugin.PluginInterface);
+    private readonly DeleteTemporaryCollection deleteTemporaryCollection = new(Plugin.PluginInterface);
+    private readonly AddTemporaryMod addTemporaryMod = new(Plugin.PluginInterface);
+    private readonly AssignTemporaryCollection assignTemporaryCollection = new(Plugin.PluginInterface);
+
+    public Guid? TryCreateTemporaryCollection(string name)
+    {
+        try { return createTemporaryCollection.Invoke(Source, name, out var id) == PenumbraApiEc.Success ? id : null; }
+        catch { return null; }
+    }
+
+    public bool TryDeleteTemporaryCollection(Guid collection)
+    {
+        try { return deleteTemporaryCollection.Invoke(collection) is PenumbraApiEc.Success or PenumbraApiEc.NothingChanged; }
+        catch { return false; }
+    }
+
+    public bool TryAddTemporaryMod(string tag, Guid collection, Dictionary<string, string> paths, int priority)
+    {
+        try { return addTemporaryMod.Invoke(tag, collection, paths, string.Empty, priority) == PenumbraApiEc.Success; }
+        catch { return false; }
+    }
+
+    /// The result as Penumbra gave it, for the log; null if Penumbra couldn't be reached.
+    public PenumbraApiEc? TryAssignTemporaryCollection(Guid collection, int objectIndex)
+    {
+        try { return assignTemporaryCollection.Invoke(collection, objectIndex, true); }
+        catch { return null; }
+    }
+
+    private readonly AddTemporaryModAll addTemporaryModAll = new(Plugin.PluginInterface);
+    private readonly RemoveTemporaryModAll removeTemporaryModAll = new(Plugin.PluginInterface);
+    private readonly SetCutsceneParentIndex setCutsceneParentIndex = new(Plugin.PluginInterface);
+
+    /// Applies in every collection, so to every object showing those game files.
+    public bool TryAddTemporaryModAll(string tag, Dictionary<string, string> paths, int priority)
+    {
+        try { return addTemporaryModAll.Invoke(tag, paths, string.Empty, priority) == PenumbraApiEc.Success; }
+        catch { return false; }
+    }
+
+    public bool TryRemoveTemporaryModAll(string tag, int priority)
+    {
+        try { return removeTemporaryModAll.Invoke(tag, priority) is PenumbraApiEc.Success or PenumbraApiEc.NothingChanged; }
+        catch { return false; }
+    }
+
+    /// Penumbra treats a client-made object as a copy of the local player until told otherwise.
+    public bool TrySetCutsceneParent(int objectIndex, int parentIndex)
+    {
+        try { return setCutsceneParentIndex.Invoke(objectIndex, parentIndex) == PenumbraApiEc.Success; }
+        catch { return false; }
+    }
+
+    public bool TryRedraw(int objectIndex)
+    {
+        try { redrawObject.Invoke(objectIndex); return true; }
+        catch { return false; }
+    }
 }

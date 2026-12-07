@@ -57,8 +57,11 @@ public sealed partial class ModuleWindow
                 return BannerLine(state.TitleText ?? (state.TitleApplied ? "A title" : null), state.TitleForceLocked ? "locked by your Owner" : null,
                     TimeText.Left(plugin.Configuration.OwnerLocks.Title?.ExpiresAtUtc));
             case "outfit":
-                return BannerLine(state.OutfitName ?? (state.OutfitForceLocked ? "An outfit" : null), state.OutfitForceLocked ? "locked by your Owner" : null,
+                var outfitLine = BannerLine(state.OutfitName ?? (state.OutfitForceLocked ? "An outfit" : null), state.OutfitForceLocked ? "locked by your Owner" : null,
                     TimeText.Left(plugin.Configuration.OwnerLocks.Outfit?.ExpiresAtUtc));
+                var stripped = plugin.OutfitCommand.StrippedSlots;
+                var strippedLine = BannerLine(stripped.Count > 0 ? $"Taken off by your Owner: {string.Join(", ", stripped.Select(GearSlots.SlotName))}" : null);
+                return outfitLine | strippedLine;
             case "animation":
                 var hold = plugin.GestureCommand.HoldSecondsLeft;
                 return BannerLine(plugin.GestureCommand.HeldName, hold is { } left ? TimeText.Left(TimeSpan.FromSeconds(left)) : null);

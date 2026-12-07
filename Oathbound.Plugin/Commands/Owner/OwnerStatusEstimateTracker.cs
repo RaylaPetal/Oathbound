@@ -4,6 +4,7 @@ using System.Linq;
 using Glamourer.Api.Enums;
 using Oathbound.Plugin.Config;
 using Oathbound.Plugin.Ipc;
+using Oathbound.Plugin.Safety;
 
 namespace Oathbound.Plugin.Commands;
 
@@ -320,11 +321,28 @@ public sealed class OwnerStatusEstimateTracker : IDisposable
         if (verb.Equals("unlock", StringComparison.OrdinalIgnoreCase))
         {
             estimate.LastOutfit = null;
+            estimate.StrippedSlots.Clear();
+            return;
+        }
+        if (verb.Equals("strip", StringComparison.OrdinalIgnoreCase))
+        {
+            if (GearSlots.TryParseWireWord(remainder.Trim(), out var stripped))
+                estimate.StrippedSlots.Add(stripped);
+            return;
+        }
+        if (verb.Equals("dress", StringComparison.OrdinalIgnoreCase))
+        {
+            if (remainder.Trim().Equals("all", StringComparison.OrdinalIgnoreCase))
+                estimate.StrippedSlots.Clear();
+            else if (GearSlots.TryParseWireWord(remainder.Trim(), out var dressed))
+                estimate.StrippedSlots.Remove(dressed);
             return;
         }
         if (remainder.Length == 0 || !(verb.Equals("lock", StringComparison.OrdinalIgnoreCase) || verb.Equals("wear", StringComparison.OrdinalIgnoreCase)))
             return;
         estimate.LastOutfit = Unquote(remainder);
+        // A guess: the Owner can't know which slots the design covers, and the ones it covers stop being stripped.
+        estimate.StrippedSlots.Clear();
         estimate.LastOutfitLocked = verb.Equals("lock", StringComparison.OrdinalIgnoreCase) || seconds is not null;
         estimate.OutfitEndsAtUtc = EndOf(seconds, at);
     }
@@ -463,6 +481,7 @@ public sealed class OwnerStatusEstimate
             LastOutfit = LastOutfit,
             LastOutfitLocked = LastOutfitLocked,
             OutfitEndsAtUtc = OutfitEndsAtUtc,
+            StrippedSlots = new HashSet<ApiEquipSlot>(StrippedSlots),
             LastAnimation = LastAnimation,
             LastToy = LastToy,
             LeashLength = LeashLength,
@@ -502,6 +521,8 @@ public sealed class OwnerStatusEstimate
     public string? LastOutfit { get; internal set; }
     public bool LastOutfitLocked { get; internal set; }
     public DateTime? OutfitEndsAtUtc { get; internal set; }
+    /// Slots whose `outfit strip` the Sub applied and nothing since put back.
+    public HashSet<ApiEquipSlot> StrippedSlots { get; private init; } = new();
     public string? LastAnimation { get; internal set; }
     public string? LastToy { get; internal set; }
 
@@ -542,6 +563,7 @@ public sealed class OwnerStatusEstimate
         {
             LastOutfit = null;
             OutfitEndsAtUtc = null;
+            StrippedSlots.Clear();
         }
     }
 
@@ -550,7 +572,10 @@ public sealed class OwnerStatusEstimate
         switch (module)
         {
             case "title": LastTitle = null; break;
-            case "outfit": LastOutfit = null; break;
+            case "outfit":
+                LastOutfit = null;
+                StrippedSlots.Clear();
+                break;
             case "animation": LastAnimation = null; break;
             case "moodles": moodles.Clear(); break;
             case "toycontrol": LastToy = null; break;
@@ -615,6 +640,7 @@ public sealed class OwnerStatusEstimate
         Leashed = false;
         LastTitle = null;
         LastOutfit = null;
+        StrippedSlots.Clear();
         LastAnimation = null;
         LastToy = null;
         moodles.Clear();

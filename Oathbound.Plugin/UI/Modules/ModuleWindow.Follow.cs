@@ -84,6 +84,17 @@ public sealed partial class ModuleWindow
                     config.Save();
                 }
             }),
+            new("3D leash", "Experimental. Shows the leashes nearest you as a 3D model in the world instead of a drawn line. Needs Penumbra. Only on your screen: nothing is sent and no one's character is changed.", _ =>
+            {
+                using var disabled = ImRaii.Disabled(!shown);
+                var show3D = config.Show3DLeash;
+                if (ImGui.Checkbox("3D leash (experimental)", ref show3D))
+                {
+                    config.Show3DLeash = show3D;
+                    config.Save();
+                }
+                Status.Line(plugin.LeashModel.Status);
+            }),
             new("Over windows", "Draws the leash on top of game windows and hotbars instead of under them. Walls still hide it. Also applies to drawn restraints and cage bounds.", _ =>
             {
                 using var disabled = ImRaii.Disabled(!shown);
@@ -285,9 +296,17 @@ public sealed partial class ModuleWindow
         }
         IconGlyph.HelpMarker("Writes every bone of the leash test's Sub (or you) to the Dalamud log (/xllog).");
 
+        var length = renderer.DebugLength;
+        ImGui.SetNextItemWidth(Scaled(200));
+        if (ImGui.SliderInt("Test leash length##debugLength", ref length, LengthOption.MinYalms, LengthOption.MaxYalms, "%d yalms"))
+            renderer.DebugLength = length;
+
+        IconGlyph.WrappedDisabled($"Leash: {renderer.DebugStatus}");
+        IconGlyph.WrappedDisabled($"Drawing: {plugin.DebugWorldStrokes.DebugState}");
         var showBones = renderer.DebugShowBones;
-        if (ImGui.Checkbox("Show fitting bones", ref showBones))
+        if (ImGui.Checkbox("Show fitting bones and ground", ref showBones))
             renderer.DebugShowBones = showBones;
+        IconGlyph.HelpMarker("Ground marks under the leash: green where the ground was found, red where it was filled in.");
         var tuning = renderer.Tuning;
         ImGui.SetNextItemWidth(Scaled(200));
         ImGui.SliderFloat("Nipple reach##debugFit", ref tuning.NippleReach, 0f, 0.5f, "%.3f");

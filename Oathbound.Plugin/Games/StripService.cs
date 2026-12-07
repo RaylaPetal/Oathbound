@@ -16,21 +16,6 @@ public sealed class StripService
     public const string PenaltyOwner = "game";
     public const string HolderPrefix = PenaltyOwner + ":";
 
-    /// Glamourer's own "nothing" item per slot (`ItemManager.NothingId`). Both rings share one.
-    private static readonly Dictionary<ApiEquipSlot, ulong> NothingIds = new()
-    {
-        [ApiEquipSlot.Head] = 4294967164,
-        [ApiEquipSlot.Body] = 4294967163,
-        [ApiEquipSlot.Hands] = 4294967162,
-        [ApiEquipSlot.Legs] = 4294967160,
-        [ApiEquipSlot.Feet] = 4294967159,
-        [ApiEquipSlot.Ears] = 4294967158,
-        [ApiEquipSlot.Neck] = 4294967157,
-        [ApiEquipSlot.Wrists] = 4294967156,
-        [ApiEquipSlot.RFinger] = 4294967155,
-        [ApiEquipSlot.LFinger] = 4294967155,
-    };
-
     private readonly PluginConfig config;
     private readonly GlamourerIpc glamourer;
     private readonly SlotLockManager slotLocks;
@@ -61,7 +46,7 @@ public sealed class StripService
         foreach (var slot in config.Games.StripOrder)
         {
             var name = SlotName(slot);
-            if (stripped.Contains(slot) || !NothingIds.TryGetValue(slot, out var nothing))
+            if (stripped.Contains(slot) || !GearSlots.NothingIds.TryGetValue(slot, out var nothing))
                 continue;
             if (slotLocks.IsLocked(slot))
             {
@@ -105,7 +90,7 @@ public sealed class StripService
         var toLock = new Dictionary<ApiEquipSlot, SlotLockValue>();
         foreach (var slot in slotLocks.ClaimedSlots(holder))
         {
-            if (!NothingIds.TryGetValue(slot, out var nothing))
+            if (!GearSlots.NothingIds.TryGetValue(slot, out var nothing))
                 continue;
             var value = new SlotLockValue(nothing, 0, 0);
             if (slotLocks.IsLocked(slot))
@@ -135,18 +120,5 @@ public sealed class StripService
         slotLocks.ReleaseClaimsWhere(h => h.StartsWith(HolderPrefix, System.StringComparison.Ordinal) && !kept.Contains(h));
     }
 
-    public static string SlotName(ApiEquipSlot slot) => slot switch
-    {
-        ApiEquipSlot.Head => "head",
-        ApiEquipSlot.Body => "body",
-        ApiEquipSlot.Hands => "hands",
-        ApiEquipSlot.Legs => "legs",
-        ApiEquipSlot.Feet => "feet",
-        ApiEquipSlot.Ears => "earrings",
-        ApiEquipSlot.Neck => "necklace",
-        ApiEquipSlot.Wrists => "bracelets",
-        ApiEquipSlot.RFinger => "right ring",
-        ApiEquipSlot.LFinger => "left ring",
-        _ => slot.ToString().ToLowerInvariant(),
-    };
+    public static string SlotName(ApiEquipSlot slot) => GearSlots.SlotName(slot);
 }

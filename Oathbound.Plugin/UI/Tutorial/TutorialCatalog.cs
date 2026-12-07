@@ -114,6 +114,7 @@ public static class TutorialCatalog
         [
             Help("outfit", "Dress your Sub in one of their own Glamourer designs."),
             new("Commands", "Unlock lets your Sub change outfits again after a locked one.", S("outfitQuickFixed"), n => n.Module("outfit")),
+            new("Strip pieces", "Take your Sub's gear off one piece at a time, or put a piece back. Each stays off until you dress them, unlock or revert.", S("outfitStrip"), n => n.Module("outfit")),
             new("Your Sub's outfits", "Pick an outfit to send it locked or not, set its moodle, star it or delete it beside the list.", S("outfitQuickList"), n => n.Module("outfit"), "Nothing yet - your Sub's outfits arrive when their catalog syncs."),
             new("Saved outfits", "Your Sub's designs, synced from their catalog. Each row can be sent locked (they can't change out of it) or unlocked.", TutorialAnchors.QuickRow, n => n.Module("outfit"), "No outfits yet - they arrive when your Sub's catalog syncs (see the Sync module)."),
             SendRow("put on that outfit"),

@@ -28,10 +28,11 @@ public sealed class RestraintCommand
     /// Set once by Plugin. While true the Sub can't struggle, use a key or take anything off.
     public Func<bool> IsCaged { get; set; } = static () => false;
     private const string Owner = "Restraints";
+    public const string SlotLockOwner = Owner;
 
     /// A restraint may take over a locked outfit's or game penalty's slot (restored on release). The collar's Neck lock
     /// still refuses it.
-    private static readonly string[] TakesOverFrom = [OutfitCommand.SlotLockOwner, Games.StripService.PenaltyOwner];
+    private static readonly string[] TakesOverFrom = [OutfitCommand.SlotLockOwner, OutfitCommand.StripOwner, Games.StripService.PenaltyOwner];
     private const long PlayDelayMs = 500;
 
     private readonly PluginConfig config;

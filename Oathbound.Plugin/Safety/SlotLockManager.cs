@@ -106,6 +106,17 @@ public sealed class SlotLockManager : IDisposable
 
     public string? LockOwner(ApiEquipSlot slot) => locks.TryGetValue(slot, out var existing) ? existing.Owner : null;
 
+    /// The owner whose lock is set aside on this slot and comes back when the slot's current lock ends.
+    public string? SetAsideOwner(ApiEquipSlot slot) =>
+        suspended.TryGetValue(slot, out var aside) && aside.Relock ? aside.Owner : null;
+
+    /// Every slot the owner locks, has set aside, or any of its holders has taken.
+    public IReadOnlySet<ApiEquipSlot> HeldSlots(string owner) =>
+        locks.Where(kv => kv.Value.Owner == owner).Select(kv => kv.Key)
+            .Concat(suspended.Where(kv => kv.Value.Owner == owner).Select(kv => kv.Key))
+            .Concat(layers.Where(kv => kv.Value.Any(l => IsOwnersHolder(l.Holder, owner))).Select(kv => kv.Key))
+            .ToHashSet();
+
     public IReadOnlySet<ApiEquipSlot> ClaimedSlots(string holder) =>
         layers.Where(kv => kv.Value.Any(l => l.Holder == holder)).Select(kv => kv.Key).ToHashSet();
 
@@ -185,8 +196,13 @@ public sealed class SlotLockManager : IDisposable
         return true;
     }
 
-    /// Ends the owner's locks without changing how anything looks; its slots stay held for a later release.
-    public bool DropLock(string owner)
+    /// Ends the owner's locks; its slots stay held for a later release. A piece set aside under one of its locks is
+    /// shown (and relocked) again.
+    public bool DropLock(string owner) => DropLock(owner, promote: true);
+
+    /// `promote` false leaves every slot showing what it shows now and forgets the pieces set aside under the owner's
+    /// locks; the holders' earlier pieces stay recorded, so a later release still puts back what was there before.
+    public bool DropLock(string owner, bool promote)
     {
         var dropped = false;
         isEnforcing = true;
@@ -196,7 +212,7 @@ public sealed class SlotLockManager : IDisposable
             {
                 locks.Remove(slot);
                 dropped = true;
-                if (suspended.Remove(slot, out var underneath))
+                if (suspended.Remove(slot, out var underneath) && promote)
                     Promote(slot, underneath, owner);
             }
         }
@@ -229,6 +245,34 @@ public sealed class SlotLockManager : IDisposable
 
     /// Ends the owner's locks and lets go of exactly these holders' slots, leaving the owner's other holders alone.
     public bool ReleaseHolders(string owner, IReadOnlySet<string> holders) => ReleaseCore(owner, holders.Contains, null);
+
+    /// Drops what the holder recorded on these slots without changing how they look; a holder above it inherits the
+    /// record, so nothing that layer would put back is lost.
+    public void ForgetClaim(string holder, IReadOnlyCollection<ApiEquipSlot> slots)
+    {
+        var changed = false;
+        foreach (var slot in slots)
+        {
+            if (!layers.TryGetValue(slot, out var stack))
+                continue;
+            for (var i = stack.Count - 1; i >= 0; i--)
+            {
+                if (stack[i].Holder != holder)
+                    continue;
+                if (i < stack.Count - 1)
+                {
+                    stack[i + 1].Below = stack[i].Below;
+                    stack[i + 1].Unknown = stack[i].Unknown;
+                }
+                stack.RemoveAt(i);
+                changed = true;
+            }
+            if (stack.Count == 0)
+                layers.Remove(slot);
+        }
+        if (changed)
+            Persist();
+    }
 
     /// Locked now, or a lock set aside under another that comes back. A holder without a lock (an unlocked outfit)
     /// doesn't count: something can be put over it and taken off again.

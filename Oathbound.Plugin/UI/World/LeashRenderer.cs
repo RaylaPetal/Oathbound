@@ -43,9 +43,24 @@ public sealed class LeashRenderer : IDisposable
     private const float HandleHeight = 0.17f;
     private const float HandleWidth = 0.09f;
     private const int HandlePoints = 14;
-    /// Below this many pixels per link the chain is drawn as a line; it comes back above the higher mark.
-    private const float FarLinkPixels = 5f;
-    private const float NearLinkPixels = 7f;
+    private const int LinkPointsReduced = 6;
+    private const int HandlePointsReduced = 8;
+    /// The wire a link is forged from.
+    private const float WireRadius = 0.009f;
+    private const int TubeSides = 4;
+    private const int TubeSidesReduced = 3;
+    /// The handle loop's strap.
+    private const float HandleStrap = 0.012f;
+    /// The Line style's round rope, and the hitching-post rope.
+    private const float RopeRadius = 0.015f;
+    private const int RopeSides = 6;
+    private const int RopeSidesReduced = 4;
+
+    private const float ShadowAlpha = 0.35f;
+    /// No shadow once the leash is this high above the ground.
+    private const float ShadowFadeHeight = 1.5f;
+    /// Just above the ground, so the shadow isn't lost in it.
+    private const float ShadowLift = 0.01f;
 
     // Fittings, as fractions of torso length.
     private const float ClampSize = 0.035f;
@@ -86,9 +101,6 @@ public sealed class LeashRenderer : IDisposable
 
     private readonly record struct PlugPoints(Vector3 Base, Frame Pelvis);
 
-    /// A tapered capsule: radius goes from RadiusA at A to RadiusB at B. A sphere when A == B.
-    private readonly record struct Capsule(Vector3 A, Vector3 B, float RadiusA, float RadiusB);
-
     /// A Sub tied to a hitching post: their rope runs to the post instead of the Owner's hand.
     public readonly record struct PostLine(Guid PairingId, ICharacter? Sub, Vector3 Top, float Radius);
 
@@ -98,8 +110,27 @@ public sealed class LeashRenderer : IDisposable
     private readonly List<PostLine> posts = new();
     private readonly HashSet<Guid> tiedPairings = new();
 
+    /// One simulated rope and the ground under it.
+    private sealed class RopeState
+    {
+        public readonly LeashRope Rope = new();
+        public readonly LeashGround Ground = new();
+        public long SteppedAt;
+        /// The physics threw once; this rope is drawn the simple way for the rest of the session.
+        public bool Failed;
+        /// Per rope, so two leashes don't share it.
+        public LeashDetail Detail = LeashDetail.Full;
+    }
+
+    private readonly LeashFaces faces = new();
+
+    private readonly Dictionary<Guid, RopeState> postRopes = new();
+    private readonly List<Guid> stalePosts = new();
+
     private sealed class Entry
     {
+        public readonly RopeState Rope = new();
+        public readonly HandleSwing Handle = new();
         /// Linear 0..1; eased when drawn.
         public float Progress;
         public bool Active;
@@ -108,8 +139,6 @@ public sealed class LeashRenderer : IDisposable
         public float Length;
         public ICharacter? Sub;
         public ICharacter? Owner;
-        /// Level of detail, per leash so two leashes don't share it.
-        public bool Far;
         /// Changing it never touches Progress, so a new type doesn't replay the draw-out.
         public LeashLook Look = LeashLook.Default;
     }
@@ -119,6 +148,8 @@ public sealed class LeashRenderer : IDisposable
 
     private readonly record struct Link(Vector3 Center, Vector3 Tangent, Vector3 Side);
     private readonly List<Link> links = new();
+    private readonly List<(uint Rim, uint Core)> linkColors = new();
+    private readonly Vector3[] shadowSegment = new Vector3[2];
     private readonly Vector3[] linkPoints = new Vector3[LinkPoints];
     private readonly Vector3[] handlePoints = new Vector3[HandlePoints];
     private readonly Vector3[] fittingPoints = new Vector3[FittingPoints];
@@ -138,10 +169,16 @@ public sealed class LeashRenderer : IDisposable
     /// Who holds the debug leash; null is the local player.
     public ulong? DebugOwner { get; set; }
     public LeashLook DebugLook { get; set; } = LeashLook.Default;
+    public int DebugLength { get; set; } = LengthOption.DefaultYalms;
     /// Draws the bones the fittings are placed from, and the points they get.
     public bool DebugShowBones { get; set; }
+    /// What the last frame did with the leashes, for the debug panel.
+    public string DebugStatus { get; private set; } = "not drawn yet";
     private static readonly Guid DebugPairingId = new("0b5e55ed-0000-4000-8000-00000000d1a6");
 #endif
+
+    /// The experimental 3D leash, which takes over drawing the rope of the leashes it shows.
+    public LeashModel? Model { get; set; }
 
     private readonly PluginConfig config;
     private uint lineColor;
@@ -149,11 +186,14 @@ public sealed class LeashRenderer : IDisposable
     private readonly FollowCommand follow;
     private readonly WorldStrokeRenderer strokes;
     private readonly HashSet<(ulong, ulong)> warnedPairs = new();
-    private readonly Vector3[] samples = new Vector3[Segments + 1];
-    private readonly Vector3[] visible = new Vector3[Segments + 1];
+    private readonly Vector3[] samples = new Vector3[LeashRope.MaxPoints];
+    private readonly Vector3[] visible = new Vector3[LeashRope.MaxPoints];
     private readonly Vector3[] smoothed = new Vector3[Segments + 1];
+    private int sampleCount;
+    /// Seconds since the last frame, 0 after a gap.
+    private float frameDt;
     /// Head, neck-to-chest, chest-to-waist and a thigh and shin per leg, for each of the two characters.
-    private readonly Capsule[] capsules = new Capsule[14];
+    private readonly LeashRope.Capsule[] capsules = new LeashRope.Capsule[14];
     private int capsuleCount;
     private readonly Dictionary<Guid, Entry> entries = new();
     private readonly HashSet<Guid> seen = new();
@@ -184,6 +224,7 @@ public sealed class LeashRenderer : IDisposable
             // No local player while loading, so no leash would read as on; treat it as a gap instead.
             if (Plugin.ObjectTable.LocalPlayer is null) return;
             Update();
+            Model?.BeginFrame();
             posts.Clear();
             tiedPairings.Clear();
             if (Posts?.Invoke() is { } tied)
@@ -192,7 +233,12 @@ public sealed class LeashRenderer : IDisposable
                     posts.Add(line);
                     tiedPairings.Add(line.PairingId);
                 }
-            if (!config.ShowLeashLine || (entries.Count == 0 && posts.Count == 0)) return;
+            if (!config.ShowLeashLine || (entries.Count == 0 && posts.Count == 0))
+            {
+                Report(!config.ShowLeashLine ? "leash line is turned off" : "no leashes");
+                return;
+            }
+            Report($"{entries.Count} leash(es), none drawn: an end isn't in view");
             cuffedSubs.Clear();
             if (config.ShowDrawnRestraints)
                 foreach (var (cuffed, cuffs) in state.ActiveCuffs())
@@ -204,18 +250,27 @@ public sealed class LeashRenderer : IDisposable
                 if (entry.Sub is not null && entry.Owner is not null && !tiedPairings.Contains(id))
                 {
                     SetColors(entry.Look);
-                    DrawPair(entry, entry.Sub, entry.Owner, entry.Length, Ease(entry.Progress));
+                    DrawPair(id, entry, entry.Sub, entry.Owner, entry.Length, Ease(entry.Progress));
                 }
             }
             SetColors(LeashLook.Default);
             foreach (var line in posts)
                 if (line.Sub is not null)
-                    DrawToPost(line.Sub, line.Top, line.Radius);
+                    DrawToPost(line);
+            stalePosts.Clear();
+            foreach (var id in postRopes.Keys)
+                if (!tiedPairings.Contains(id))
+                    stalePosts.Add(id);
+            foreach (var id in stalePosts) postRopes.Remove(id);
         }
         catch (Exception ex)
         {
             // A game-structure surprise must never take down the draw loop.
             Plugin.Log.Warning(ex, "Leash line drawing failed this frame.");
+        }
+        finally
+        {
+            Model?.EndFrame();
         }
     }
 
@@ -238,9 +293,11 @@ public sealed class LeashRenderer : IDisposable
         var elapsed = lastUpdateAt == 0 ? 0 : now - lastUpdateAt;
         lastUpdateAt = now;
         var step = elapsed / AnimationMs;
+        frameDt = elapsed / 1000f;
         if (elapsed > GapSnapMs)
         {
             step = 0f;
+            frameDt = 0f;
             finished.Clear();
             foreach (var (id, entry) in entries)
             {
@@ -279,7 +336,7 @@ public sealed class LeashRenderer : IDisposable
             if (!entries.TryGetValue(DebugPairingId, out var debugEntry))
                 entries[DebugPairingId] = debugEntry = new Entry();
             debugEntry.Active = true;
-            debugEntry.Length = LengthOption.DefaultYalms;
+            debugEntry.Length = DebugLength;
             debugEntry.Look = DebugLook;
             debugEntry.Sub = debugSub;
             debugEntry.Owner = debugOwner;
@@ -315,20 +372,34 @@ public sealed class LeashRenderer : IDisposable
         instantEnds.Clear();
     }
 
+    [System.Diagnostics.Conditional("DEBUG")]
+    private void Report(string status)
+    {
+#if DEBUG
+        DebugStatus = status;
+#endif
+    }
+
     /// Ease-out cubic: the line slows as it reaches the collar.
     private static float Ease(float p) => 1f - MathF.Pow(1f - p, 3f);
 
-    private void DrawPair(Entry entry, ICharacter sub, ICharacter owner, float length, float extent)
+    private void DrawPair(Guid id, Entry entry, ICharacter sub, ICharacter owner, float length, float extent)
     {
-        if (extent < MinVisibleExtent) return;
+        if (extent < MinVisibleExtent)
+        {
+            Report("drawing out");
+            return;
+        }
         if (!BoneLocator.TryGetPose(sub, out var subPose) || !subPose.TryGetWorld(BoneLocator.Neck, out var neck) ||
             !BoneLocator.TryGetPose(owner, out var ownerPose) || !ownerPose.TryGetWorld(BoneLocator.RightHand, out var hand))
         {
+            Report("couldn't find the neck or hand bone");
             if (warnedPairs.Add((sub.GameObjectId, owner.GameObjectId)))
                 Plugin.Log.Warning($"Leash line: couldn't find the neck/hand bone for this pair - not drawing it.");
             return;
         }
 
+        var neckBone = neck;
         capsuleCount = 0;
         var subTorso = AddBody(subPose);
         AddBody(ownerPose);
@@ -339,9 +410,14 @@ public sealed class LeashRenderer : IDisposable
             neck += Vector3.Normalize(toHand) * (subTorso * NeckRadius);
 
         var camera = WorldStrokeRenderer.CameraPosition();
-        var chain = config.LeashStyle == LeashStyle.Chain && camera is not null && !UpdateFar(entry, neck, hand, camera.Value);
-        // The chain hangs from the bottom of the handle loop the Owner holds.
-        var grip = chain ? hand - Vector3.UnitY * HandleHeight : hand;
+        var detail = camera is { } eye ? UpdateDetail(entry.Rope, neck, hand, eye) : LeashDetail.Line;
+        var model = Model is { Wanted: true } wanted ? wanted : null;
+        var chain = config.LeashStyle == LeashStyle.Chain && detail != LeashDetail.Line;
+        // The chain hangs from the bottom of the handle loop the Owner holds, which swings from the hand. The 3D chain
+        // keeps its handle at every distance.
+        var grip = chain || (model is not null && config.LeashStyle == LeashStyle.Chain)
+            ? entry.Handle.Step(hand, HandleHeight, frameDt)
+            : hand;
 
         var groundY = MathF.Min(sub.Position.Y, owner.Position.Y);
         var type = entry.Look.Type;
@@ -358,27 +434,101 @@ public sealed class LeashRenderer : IDisposable
             Plugin.Log.Warning($"Leash line: couldn't find the bones for the {LeashPalette.TypeWord(type)} leash - drawing it from the neck.");
         var start = anchor?.Point ?? neck;
 
-        WorldStrokeRenderer.SagCurve(samples, start, grip, length, groundY, MinClearance);
-        KeepClearOfBodies(grip - start, groundY, anchor?.FreePoints ?? 1);
+        var free = anchor?.FreePoints ?? 1;
+        if (!StepRope(entry.Rope, start, grip, length, groundY, free))
+            SimpleCurve(start, grip, length, groundY, free);
         var count = VisibleFromHand(extent);
 
         // Null in cutscenes or while the screen is faded.
-        if (strokes.Begin() is not { } batch) return;
+        if (strokes.Begin() is not { } batch)
+        {
+            Report("nothing may be drawn now (cutscene or faded screen)");
+            return;
+        }
         using (batch)
         {
+            var asModel = false;
+            if (model is not null && camera is { } eyeAt && count >= 2)
+            {
+                model.Publish(new LeashModelSnapshot(id, sub, owner, visible.AsSpan(0, count).ToArray(), neckBone, hand,
+                    config.LeashStyle, entry.Look, Vector3.Distance(eyeAt, (start + hand) / 2f), Environment.TickCount64));
+                asModel = model.IsShown(id);
+            }
+            if (!asModel)
+            {
+                if (camera is not null && !entry.Rope.Failed && entry.Rope.Detail <= LeashDetail.Reduced)
+                    DrawShadow(batch, entry.Rope.Ground, count, chain ? LinkWidth : RopeRadius * 2f);
+                if (chain)
+                    DrawChain(batch, count, hand, grip, start, camera!.Value, detail, entry.Look);
+                else
+                    DrawRope(batch, count, (start + hand) / 2f, camera, detail, entry.Look.MetalColor);
+            }
             // The fitting is put on once the leash has reached it, and taken off as it withdraws.
             if (anchor is not null && extent >= 0.98f)
                 DrawFitting(batch, type, sub, subPose, torso, forward);
 #if DEBUG
-            if (DebugShowBones)
-                DrawBoneDebug(batch, subPose, torso, forward);
+            var finite = true;
+            for (var i = 0; i < count; i++)
+                finite &= float.IsFinite(visible[i].X) && float.IsFinite(visible[i].Y) && float.IsFinite(visible[i].Z);
+            Report($"drawn: {(asModel ? "as 3D model" : chain ? "chain" : "rope")}, detail {detail}, {count} points " +
+                $"({(finite ? "all finite" : "NOT FINITE")}), {faces.LastFlushed} faces, physics {(entry.Rope.Failed ? "failed" : "on")}, " +
+                $"from {start:F2} to {grip:F2}");
 #endif
-            if (!chain)
+#if DEBUG
+            if (DebugShowBones)
             {
-                batch.Stroke(visible.AsSpan(0, count), lineColor, WorldStrokeRenderer.Thickness((start + hand) / 2f, 24f, 1.5f, 6f));
-                return;
+                DrawBoneDebug(batch, subPose, torso, forward);
+                DrawGroundDebug(batch, entry.Rope.Ground, start, grip);
             }
-            DrawChain(batch, count, hand, camera!.Value);
+#endif
+        }
+    }
+
+    /// A lit round rope at close range, a line further out.
+    private void DrawRope(WorldStrokeRenderer.Batch batch, int count, Vector3 middle, Vector3? camera, LeashDetail detail,
+        Vector3 color)
+    {
+        if (camera is not { } eye || detail >= LeashDetail.Strokes)
+        {
+            batch.Stroke(visible.AsSpan(0, count), lineColor, WorldStrokeRenderer.Thickness(middle, 24f, 1.5f, 6f));
+            return;
+        }
+        faces.Begin(eye, middle, config.LeashBrightness, config.LeashOpacity);
+        faces.OpenTube(visible.AsSpan(0, count), RopeRadius, detail == LeashDetail.Full ? RopeSides : RopeSidesReduced, color,
+            LeashShading.MetalSpecular);
+        faces.Flush(batch);
+    }
+
+    /// A soft dark strip on the ground under the leash, fainter and wider the higher it is. Only where the ground was
+    /// really found, so it never floats in the air.
+    private void DrawShadow(WorldStrokeRenderer.Batch batch, LeashGround ground, int count, float thickness)
+    {
+        var opacity = Math.Clamp(config.LeashOpacity, PluginConfig.MinLeashOpacity, 1f);
+        for (var i = 0; i + 1 < count; i++)
+        {
+            var p = visible[i];
+            var q = visible[i + 1];
+            if (!ground.IsRealAt(p) || !ground.IsRealAt(q)) continue;
+            var groundP = ground.HeightAt(p);
+            var groundQ = ground.HeightAt(q);
+            var height = MathF.Max(0f, (p.Y - groundP + q.Y - groundQ) / 2f);
+            var alpha = ShadowAlpha * opacity * (1f - Math.Clamp(height / ShadowFadeHeight, 0f, 1f));
+            if (alpha < 0.01f) continue;
+            var along = new Vector3(q.X - p.X, 0f, q.Z - p.Z);
+            if (along.LengthSquared() < 1e-8f) continue;
+            var across = Vector3.Normalize(Vector3.Cross(along, Vector3.UnitY)) * (thickness * (1f + height));
+            var a = new Vector3(p.X, groundP + ShadowLift, p.Z);
+            var b = new Vector3(q.X, groundQ + ShadowLift, q.Z);
+            var color = LeashShading.Pack(new Vector4(0f, 0f, 0f, alpha));
+            if (SolidFaces)
+            {
+                batch.Quad(a + across, b + across, b - across, a - across, color);
+                continue;
+            }
+            shadowSegment[0] = a;
+            shadowSegment[1] = b;
+            var width = WorldStrokeRenderer.ProjectedPixels((a + b) / 2f, across * 2f);
+            if (width >= 0.5f) batch.Stroke(shadowSegment, color, width);
         }
     }
 
@@ -635,6 +785,25 @@ public sealed class LeashRenderer : IDisposable
             Line(at - Vector3.UnitZ * size, at + Vector3.UnitZ * size, yellow);
         }
     }
+
+    /// The ground found under the leash at each sample: green where a raycast hit, red where it was filled in.
+    private void DrawGroundDebug(WorldStrokeRenderer.Batch batch, LeashGround ground, Vector3 start, Vector3 end)
+    {
+        var hit = WorldStrokeRenderer.Color(new Vector3(0.2f, 1f, 0.2f), 1f, 1f);
+        var filled = WorldStrokeRenderer.Color(new Vector3(1f, 0.2f, 0.2f), 1f, 1f);
+        for (var i = 0; i < LeashGround.Samples; i++)
+        {
+            var at = Vector3.Lerp(start, end, i / (float)(LeashGround.Samples - 1));
+            at.Y = ground.HeightAt(at);
+            var color = ground.IsRealAt(at) ? hit : filled;
+            debugLine[0] = at - Vector3.UnitX * 0.05f;
+            debugLine[1] = at + Vector3.UnitX * 0.05f;
+            batch.Stroke(debugLine, color, 2f);
+            debugLine[0] = at - Vector3.UnitZ * 0.05f;
+            debugLine[1] = at + Vector3.UnitZ * 0.05f;
+            batch.Stroke(debugLine, color, 2f);
+        }
+    }
 #endif
 
     private void StrokeMetal(WorldStrokeRenderer.Batch batch, Vector3[] points, float thickness, bool closed)
@@ -652,19 +821,23 @@ public sealed class LeashRenderer : IDisposable
         }
     }
 
-    /// Sized by how big a link looks right now, with a gap between the two marks so it doesn't flicker.
-    private static bool UpdateFar(Entry entry, Vector3 neck, Vector3 hand, Vector3 camera)
+    /// Sized by how big a link looks right now; LeashDetails keeps a gap between levels so it doesn't flicker.
+    /// Pictomancy's filled triangles draw nothing in game (seen under Wine), while its strokes do; until that's
+    /// fixed every distance is drawn with strokes. `rope.Detail` keeps the real level for the shadow.
+    private static readonly bool SolidFaces = false;
+
+    private static LeashDetail UpdateDetail(RopeState rope, Vector3 neck, Vector3 hand, Vector3 camera)
     {
         var mid = (neck + hand) / 2f;
         var pixels = WorldStrokeRenderer.ProjectedPixels(mid, AcrossView(mid, camera) * LinkLength);
-        if (pixels <= 0f) return entry.Far;
-        entry.Far = entry.Far ? pixels < NearLinkPixels : pixels < FarLinkPixels;
-        return entry.Far;
+        rope.Detail = LeashDetails.Next(rope.Detail, pixels);
+        return SolidFaces || rope.Detail >= LeashDetail.Strokes ? rope.Detail : LeashDetail.Strokes;
     }
 
     /// Links are laid from the hand end, so ones already drawn stay put while the draw-out grows toward the neck.
-    /// Every rim goes down before any core, so a neighbour's dark rim never covers a bright core.
-    private void DrawChain(WorldStrokeRenderer.Batch batch, int count, Vector3 hand, Vector3 camera)
+    /// Each link's frame is carried on from the one before, a quarter turn apart, so they interlock without flipping.
+    private void DrawChain(WorldStrokeRenderer.Batch batch, int count, Vector3 hand, Vector3 grip, Vector3 subEnd, Vector3 camera,
+        LeashDetail detail, LeashLook look)
     {
         links.Clear();
         var total = 0f;
@@ -676,6 +849,8 @@ public sealed class LeashRenderer : IDisposable
         var segment = count - 1;
         var segmentStart = 0f;
         var parity = 0;
+        var normal = Vector3.Zero;
+        var previous = Vector3.Zero;
         for (var s = pitch / 2f; s <= total; s += pitch)
         {
             while (segment > 0)
@@ -692,32 +867,71 @@ public sealed class LeashRenderer : IDisposable
             if (segLength < 1e-5f) continue;
             var tangent = (b - a) / segLength;
             var center = Vector3.Lerp(a, b, Math.Clamp((s - segmentStart) / segLength, 0f, 1f));
-            var toCamera = Vector3.Normalize(camera - center);
-            var face = Vector3.Cross(tangent, toCamera);
-            if (face.LengthSquared() < 1e-6f) face = Vector3.Cross(tangent, Vector3.UnitY);
-            if (face.LengthSquared() < 1e-6f) face = Vector3.UnitX;
-            face = Vector3.Normalize(face);
-            // Alternating face-on and edge-on is what makes the links read as interlocked.
-            var side = parity++ % 2 == 0 ? face : Vector3.Normalize(Vector3.Cross(face, tangent));
+            normal = links.Count == 0
+                ? LeashFaces.Perpendicular(tangent, Vector3.UnitY, camera - center)
+                : LeashFaces.Perpendicular(tangent, Vector3.Transform(normal, LeashFaces.FromTo(previous, tangent)), camera - center);
+            previous = tangent;
+            var side = parity++ % 2 == 0 ? normal : Vector3.Cross(tangent, normal);
             links.Add(new Link(center, tangent, side));
+        }
+
+        var down = grip - hand;
+        down = down.LengthSquared() > 1e-8f ? Vector3.Normalize(down) : -Vector3.UnitY;
+        if (detail <= LeashDetail.Reduced)
+        {
+            var full = detail == LeashDetail.Full;
+            faces.Begin(camera, (hand + subEnd) / 2f, config.LeashBrightness, config.LeashOpacity);
+            var steps = full ? LinkPoints : LinkPointsReduced;
+            var sides = full ? TubeSides : TubeSidesReduced;
+            foreach (var link in links)
+            {
+                BuildLinkCentre(link, steps);
+                faces.ClosedTube(linkPoints.AsSpan(0, steps), Vector3.Cross(link.Tangent, link.Side), WireRadius, sides,
+                    look.MetalColor, LeashShading.MetalSpecular);
+            }
+            // The loop lies in the line of the pull, as a strap folded over the hand does.
+            var along = LeashFaces.Perpendicular(down, subEnd - hand, camera - hand);
+            var handleSteps = full ? HandlePoints : HandlePointsReduced;
+            BuildHandle(hand, down, along, handleSteps, HandleStrap);
+            faces.ClosedTube(handlePoints.AsSpan(0, handleSteps), Vector3.Cross(down, along), HandleStrap, sides,
+                look.HandleColor, LeashShading.LeatherSpecular);
+            faces.Flush(batch);
+            return;
         }
 
         var pixels = WorldStrokeRenderer.ProjectedPixels(hand, AcrossView(hand, camera) * LinkLength);
         var rim = Math.Clamp(pixels * 0.16f, 1.2f, 7f);
         var core = MathF.Max(rim * 0.45f, 1f);
 
-        BuildHandle(hand, camera);
-        batch.Stroke(handlePoints, handleRim, rim * 1.3f, closed: true);
+        // Each link lit by how its face turns to the light: the strokes can't shade across a link, but the chain
+        // still reads as solid metal turning link by link.
+        var light = LeashShading.KeyLight((hand + subEnd) / 2f - camera);
+        linkColors.Clear();
         foreach (var link in links)
         {
-            BuildLink(link);
-            batch.Stroke(linkPoints, rimColor, rim, closed: true);
+            var face = Vector3.Cross(link.Tangent, link.Side);
+            var toCamera = Vector3.Normalize(camera - link.Center);
+            if (Vector3.Dot(face, toCamera) < 0f) face = -face;
+            var lit = LeashShading.Shade(look.MetalColor, face, toCamera, light, LeashShading.MetalSpecular,
+                config.LeashBrightness, config.LeashOpacity);
+            var shaded = new Vector3(lit.X, lit.Y, lit.Z);
+            linkColors.Add((LeashShading.Pack(new Vector4(shaded * 0.45f, lit.W)),
+                LeashShading.Pack(new Vector4(Vector3.Lerp(shaded, Vector3.One, 0.2f), lit.W))));
+        }
+
+        // Flat strokes read best facing the camera.
+        BuildHandle(hand, down, LeashFaces.Perpendicular(down, Vector3.Cross(down, camera - hand), Vector3.UnitX), HandlePoints, 0f);
+        batch.Stroke(handlePoints, handleRim, rim * 1.3f, closed: true);
+        for (var i = 0; i < links.Count; i++)
+        {
+            BuildLink(links[i]);
+            batch.Stroke(linkPoints, linkColors[i].Rim, rim, closed: true);
         }
         batch.Stroke(handlePoints, handleCore, core * 1.3f, closed: true);
-        foreach (var link in links)
+        for (var i = 0; i < links.Count; i++)
         {
-            BuildLink(link);
-            batch.Stroke(linkPoints, coreColor, core, closed: true);
+            BuildLink(links[i]);
+            batch.Stroke(linkPoints, linkColors[i].Core, core, closed: true);
         }
     }
 
@@ -729,33 +943,81 @@ public sealed class LeashRenderer : IDisposable
     }
 
     /// A rounded-rectangle oval: flatter sides than an ellipse, like a forged link.
-    private void BuildLink(Link link)
+    private void BuildLink(Link link) => BuildLinkOutline(link, LinkPoints, 0f);
+
+    /// The link's wire centreline, inset by the wire's radius so the tube's outside matches the outline.
+    private void BuildLinkCentre(Link link, int steps) => BuildLinkOutline(link, steps, WireRadius);
+
+    private void BuildLinkOutline(Link link, int steps, float inset)
     {
-        for (var k = 0; k < LinkPoints; k++)
+        for (var k = 0; k < steps; k++)
         {
-            var angle = MathF.Tau * k / LinkPoints;
+            var angle = MathF.Tau * k / steps;
             var (sin, cos) = MathF.SinCos(angle);
-            var along = MathF.CopySign(MathF.Pow(MathF.Abs(cos), 0.7f), cos) * (LinkLength / 2f);
-            var across = MathF.CopySign(MathF.Pow(MathF.Abs(sin), 0.7f), sin) * (LinkWidth / 2f);
+            var along = MathF.CopySign(MathF.Pow(MathF.Abs(cos), 0.7f), cos) * (LinkLength / 2f - inset);
+            var across = MathF.CopySign(MathF.Pow(MathF.Abs(sin), 0.7f), sin) * (LinkWidth / 2f - inset);
             linkPoints[k] = link.Center + link.Tangent * along + link.Side * across;
         }
     }
 
-    /// Hangs straight down from the hand, facing the camera.
-    private void BuildHandle(Vector3 hand, Vector3 camera)
+    /// The loop hanging from the hand along `down`, spread along `side`.
+    private void BuildHandle(Vector3 hand, Vector3 down, Vector3 side, int steps, float inset)
     {
-        var center = hand - Vector3.UnitY * (HandleHeight / 2f);
-        var side = Vector3.Cross(Vector3.UnitY, camera - center);
-        side = side.LengthSquared() < 1e-6f ? Vector3.UnitX : Vector3.Normalize(side);
-        for (var k = 0; k < HandlePoints; k++)
+        var center = hand + down * (HandleHeight / 2f);
+        for (var k = 0; k < steps; k++)
         {
-            var (sin, cos) = MathF.SinCos(MathF.Tau * k / HandlePoints);
-            handlePoints[k] = center + Vector3.UnitY * (cos * HandleHeight / 2f) + side * (sin * HandleWidth / 2f);
+            var (sin, cos) = MathF.SinCos(MathF.Tau * k / steps);
+            handlePoints[k] = center - down * (cos * (HandleHeight / 2f - inset)) + side * (sin * (HandleWidth / 2f - inset));
         }
     }
 
-    private void DrawToPost(ICharacter sub, Vector3 top, float length)
+    /// The handle loop's swing: a damped pendulum hanging from the hand, so it lags and sways as the hand moves.
+    private sealed class HandleSwing
     {
+        private const float MaxAngle = 25f * MathF.PI / 180f;
+        /// Velocity kept per 1/60 s.
+        private const float Damping = 0.9f;
+
+        private Vector3 bob, was;
+        private long steppedAt;
+        private bool started;
+
+        /// The bottom of the loop.
+        public Vector3 Step(Vector3 hand, float length, float dt)
+        {
+            var now = Environment.TickCount64;
+            if (!started || now - steppedAt > GapSnapMs || Vector3.Distance(bob, hand) > LeashRope.JumpDistance)
+            {
+                bob = was = hand - Vector3.UnitY * length;
+                started = true;
+            }
+            steppedAt = now;
+            dt = Math.Clamp(dt, 0f, LeashRope.MaxFrameDt);
+            if (dt > 0f)
+            {
+                var moved = (bob - was) * MathF.Pow(Damping, dt * 60f);
+                was = bob;
+                bob += moved - Vector3.UnitY * (LeashRope.Gravity * dt * dt);
+            }
+            var hang = bob - hand;
+            hang = hang.LengthSquared() > 1e-8f ? Vector3.Normalize(hang) : -Vector3.UnitY;
+            var angle = MathF.Acos(Math.Clamp(-hang.Y, -1f, 1f));
+            if (angle > MaxAngle)
+            {
+                var sideways = new Vector3(hang.X, 0f, hang.Z);
+                sideways = sideways.LengthSquared() > 1e-8f ? Vector3.Normalize(sideways) : Vector3.UnitX;
+                hang = -Vector3.UnitY * MathF.Cos(MaxAngle) + sideways * MathF.Sin(MaxAngle);
+            }
+            bob = hand + hang * length;
+            return bob;
+        }
+    }
+
+    private void DrawToPost(PostLine line)
+    {
+        var sub = line.Sub!;
+        var top = line.Top;
+        var length = line.Radius;
         if (!BoneLocator.TryGetPose(sub, out var subPose) || !subPose.TryGetWorld(BoneLocator.Neck, out var neck))
         {
             if (warnedPairs.Add((sub.GameObjectId, 0)))
@@ -763,6 +1025,7 @@ public sealed class LeashRenderer : IDisposable
             return;
         }
 
+        var neckBone = neck;
         capsuleCount = 0;
         var subTorso = AddBody(subPose);
         var toPost = new Vector3(top.X - neck.X, 0f, top.Z - neck.Z);
@@ -770,13 +1033,21 @@ public sealed class LeashRenderer : IDisposable
             neck += Vector3.Normalize(toPost) * (subTorso * NeckRadius);
 
         var groundY = MathF.Min(sub.Position.Y, top.Y - CageLimits.PostTieHeight);
-        WorldStrokeRenderer.SagCurve(samples, neck, top, length, groundY, MinClearance);
-        KeepClearOfBodies(top - neck, groundY);
+        if (!postRopes.TryGetValue(line.PairingId, out var rope))
+            postRopes[line.PairingId] = rope = new RopeState();
+        if (!StepRope(rope, neck, top, length, groundY, 1))
+            SimpleCurve(neck, top, length, groundY, 1);
         var count = VisibleFromHand(1f);
+        var camera = WorldStrokeRenderer.CameraPosition();
+        var detail = camera is { } eye ? UpdateDetail(rope, neck, top, eye) : LeashDetail.Line;
 
         if (strokes.Begin() is not { } batch) return;
         using (batch)
-            batch.Stroke(visible.AsSpan(0, count), lineColor, WorldStrokeRenderer.Thickness((neck + top) / 2f, 24f, 1.5f, 6f));
+        {
+            if (!rope.Failed && rope.Detail <= LeashDetail.Reduced)
+                DrawShadow(batch, rope.Ground, count, RopeRadius * 2f);
+            DrawRope(batch, count, (neck + top) / 2f, camera, detail, LeashLook.Default.MetalColor);
+        }
     }
 
     /// Adds the character's body volumes and returns its torso length, or 0 when the torso can't be measured, in which
@@ -790,15 +1061,15 @@ public sealed class LeashRenderer : IDisposable
 
         if (pose.TryGetWorld(BoneLocator.UpperChest, out var chest))
         {
-            capsules[capsuleCount++] = new Capsule(neck, chest, torso * NeckRadius, torso * ChestRadius);
-            capsules[capsuleCount++] = new Capsule(chest, waist, torso * ChestRadius, torso * WaistRadius);
+            capsules[capsuleCount++] = new LeashRope.Capsule(neck, chest, torso * NeckRadius, torso * ChestRadius);
+            capsules[capsuleCount++] = new LeashRope.Capsule(chest, waist, torso * ChestRadius, torso * WaistRadius);
         }
         else
         {
-            capsules[capsuleCount++] = new Capsule(neck, waist, torso * NeckRadius, torso * WaistRadius);
+            capsules[capsuleCount++] = new LeashRope.Capsule(neck, waist, torso * NeckRadius, torso * WaistRadius);
         }
         if (pose.TryGetWorld(BoneLocator.Head, out var head))
-            capsules[capsuleCount++] = new Capsule(head, head, torso * HeadRadius, torso * HeadRadius);
+            capsules[capsuleCount++] = new LeashRope.Capsule(head, head, torso * HeadRadius, torso * HeadRadius);
         AddLeg(pose, BoneLocator.LeftLeg, torso);
         AddLeg(pose, BoneLocator.RightLeg, torso);
         return torso;
@@ -808,9 +1079,45 @@ public sealed class LeashRenderer : IDisposable
     {
         if (!pose.TryGetWorld(leg.Hip, out var hip) || !pose.TryGetWorld(leg.Knee, out var knee))
             return;
-        capsules[capsuleCount++] = new Capsule(hip, knee, torso * HipRadius, torso * KneeRadius);
+        capsules[capsuleCount++] = new LeashRope.Capsule(hip, knee, torso * HipRadius, torso * KneeRadius);
         if (pose.TryGetWorld(leg.Ankle, out var ankle))
-            capsules[capsuleCount++] = new Capsule(knee, ankle, torso * KneeRadius, torso * AnkleRadius);
+            capsules[capsuleCount++] = new LeashRope.Capsule(knee, ankle, torso * KneeRadius, torso * AnkleRadius);
+    }
+
+    /// Steps the rope and copies its points into `samples`. False once its physics has failed, so the caller draws the
+    /// simple curve instead.
+    private bool StepRope(RopeState state, Vector3 start, Vector3 end, float length, float groundY, int free)
+    {
+        if (state.Failed) return false;
+        try
+        {
+            // Not drawn for a while (hidden, out of view, line turned off): shown again already at rest.
+            var now = Environment.TickCount64;
+            if (now - state.SteppedAt > GapSnapMs) state.Rope.Reset();
+            state.SteppedAt = now;
+            state.Ground.Update(start, end, groundY);
+            state.Rope.FreePoints = free;
+            state.Rope.BodyMargin = BodyMargin;
+            state.Rope.Step(start, end, length, frameDt, state.Ground.HeightAt, capsules.AsSpan(0, capsuleCount));
+            var points = state.Rope.Points;
+            points.CopyTo(samples);
+            sampleCount = points.Length;
+            return true;
+        }
+        catch (Exception ex)
+        {
+            state.Failed = true;
+            Plugin.Log.Warning(ex, "Leash: the leash's physics failed - drawing it without physics for this session.");
+            return false;
+        }
+    }
+
+    /// The pre-physics curve: a parabola kept off the ground and pushed clear of bodies.
+    private void SimpleCurve(Vector3 start, Vector3 end, float length, float groundY, int free)
+    {
+        WorldStrokeRenderer.SagCurve(samples.AsSpan(0, Segments + 1), start, end, length, groundY, MinClearance);
+        KeepClearOfBodies(end - start, groundY, free);
+        sampleCount = Segments + 1;
     }
 
     /// Pushes the curve's inner points out of every body volume, smoothing between passes so it drapes around a body
@@ -827,7 +1134,7 @@ public sealed class LeashRenderer : IDisposable
         {
             for (var i = free; i < Segments; i++)
                 for (var c = 0; c < capsuleCount; c++)
-                    samples[i] = PushOut(samples[i], capsules[c], fallback);
+                    samples[i] = LeashRope.PushOut(samples[i], capsules[c], BodyMargin, fallback);
 
             smoothed[0] = samples[0];
             smoothed[Segments] = samples[Segments];
@@ -841,34 +1148,21 @@ public sealed class LeashRenderer : IDisposable
         {
             if (i >= free)
                 for (var c = 0; c < capsuleCount; c++)
-                    samples[i] = PushOut(samples[i], capsules[c], fallback);
+                    samples[i] = LeashRope.PushOut(samples[i], capsules[c], BodyMargin, fallback);
             samples[i].Y = MathF.Max(samples[i].Y, groundY + MinPointClearance);
         }
-    }
-
-    private static Vector3 PushOut(Vector3 point, Capsule capsule, Vector3 fallback)
-    {
-        var axis = capsule.B - capsule.A;
-        var lengthSquared = axis.LengthSquared();
-        var t = lengthSquared > 1e-8f ? Math.Clamp(Vector3.Dot(point - capsule.A, axis) / lengthSquared, 0f, 1f) : 0f;
-        var closest = capsule.A + axis * t;
-        var radius = float.Lerp(capsule.RadiusA, capsule.RadiusB, t) + BodyMargin;
-        var offset = point - closest;
-        var distanceSquared = offset.LengthSquared();
-        if (distanceSquared >= radius * radius) return point;
-        var direction = distanceSquared > 1e-8f ? offset / MathF.Sqrt(distanceSquared) : fallback;
-        return closest + direction * radius;
     }
 
     /// The hand-side part of the curve covering `extent` of it, with the leading end interpolated within its
     /// segment so it moves smoothly. Returns the number of points written to `visible`.
     private int VisibleFromHand(float extent)
     {
-        var start = (1f - Math.Clamp(extent, 0f, 1f)) * Segments;
-        var first = Math.Min((int)start, Segments - 1);
+        var segments = sampleCount - 1;
+        var start = (1f - Math.Clamp(extent, 0f, 1f)) * segments;
+        var first = Math.Min((int)start, segments - 1);
         visible[0] = Vector3.Lerp(samples[first], samples[first + 1], start - first);
         var count = 1;
-        for (var i = first + 1; i <= Segments; i++)
+        for (var i = first + 1; i <= segments; i++)
             visible[count++] = samples[i];
         return count;
     }

@@ -158,8 +158,11 @@ public sealed class Plugin : IDalamudPlugin
     public StatusIndicatorState StatusIndicators { get; }
     private readonly WorldStrokeRenderer worldStrokes;
     private readonly LeashRenderer leashRenderer;
+    private readonly LeashModel leashModel;
+    internal LeashModel LeashModel => leashModel;
 #if DEBUG
     internal LeashRenderer DebugLeashRenderer => leashRenderer;
+    internal WorldStrokeRenderer DebugWorldStrokes => worldStrokes;
 #endif
     private readonly RestraintRenderer restraintRenderer;
     private readonly CageRenderer cageRenderer;
@@ -294,7 +297,8 @@ public sealed class Plugin : IDalamudPlugin
         sharedStatusReader = new SharedStatusReader(SimpleHeelsIpc);
         StatusIndicators.Shared = sharedStatusReader;
         worldStrokes = new WorldStrokeRenderer(Configuration);
-        leashRenderer = new LeashRenderer(Configuration, StatusIndicators, FollowCommand, worldStrokes) { Posts = TiedPosts };
+        leashModel = new LeashModel(Configuration, PenumbraIpc, FollowCommand);
+        leashRenderer = new LeashRenderer(Configuration, StatusIndicators, FollowCommand, worldStrokes) { Posts = TiedPosts, Model = leashModel };
         restraintRenderer = new RestraintRenderer(Configuration, StatusIndicators, worldStrokes);
         cageRenderer = new CageRenderer(this, worldStrokes);
         statusIconRenderer = new StatusIconRenderer(StatusIndicators, BlindfoldService);
@@ -444,6 +448,7 @@ public sealed class Plugin : IDalamudPlugin
         PluginInterface.UiBuilder.OpenMainUi += ToggleMainUi;
 
         Framework.Update += OnFrameworkUpdate;
+        Framework.Update += leashModel.Update;
         ClientState.Login += OnLogin;
         ClientState.Logout += OnLogout;
 
@@ -518,6 +523,7 @@ public sealed class Plugin : IDalamudPlugin
         HonorificIpc.Dispose();
         RestraintCommand.ReleaseAllBoundAnimationsForPanic();
         Framework.Update -= OnFrameworkUpdate;
+        Framework.Update -= leashModel.Update;
         ClientState.Login -= OnLogin;
         ClientState.Logout -= OnLogout;
         CatalogAutoSync.Dispose();
@@ -568,6 +574,7 @@ public sealed class Plugin : IDalamudPlugin
         OwnerStatusEstimates.Dispose();
         OwnerReceipts.Dispose();
         leashOffNotifier.Dispose();
+        leashModel.Dispose();
         leashRenderer.Dispose();
         worldStrokes.Dispose();
         statusIconRenderer.Dispose();

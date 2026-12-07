@@ -207,7 +207,7 @@ public sealed class CharacterRecordService
                 Accepted = pairing.Direction == PairingDirection.SubSide
                     ? pairing.ConfirmedCharacters.Select(CharacterRecordEntry.From).ToList()
                     : null,
-                Features = [CharacterRecord.ReceiptsFeature, CharacterRecord.LeashTypesFeature, .. LeashFeatures],
+                Features = [CharacterRecord.ReceiptsFeature, CharacterRecord.LeashTypesFeature, CharacterRecord.OutfitStripFeature, .. LeashFeatures],
             };
             var key = CharacterRecordCrypto.DeriveKey(ownKey, PeerKey(pairing), pairing.PairIdHash!, pairing.PairEpoch);
             try
@@ -332,6 +332,8 @@ public sealed class CharacterRecordService
                 ? record.Features.Where(f => f.StartsWith(CharacterRecord.LeashTypePrefix, StringComparison.Ordinal))
                     .Select(f => f[CharacterRecord.LeashTypePrefix.Length..]).Where(w => LeashPalette.TypeOf(w) is not null).Distinct().ToList()
                 : null;
+        if (!peerIsOwner)
+            pairing.PeerOutfitStrip = record.Features?.Contains(CharacterRecord.OutfitStripFeature) == true;
 
         var sendsReceipts = !peerIsOwner && record.Features?.Contains(CharacterRecord.ReceiptsFeature) == true;
         if (!peerIsOwner && sendsReceipts != pairing.PeerSendsReceipts)

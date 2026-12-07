@@ -5,6 +5,7 @@ using System.Numerics;
 using Oathbound.Plugin.Commands;
 using Oathbound.Plugin.Config;
 using Oathbound.Plugin.Ipc;
+using Oathbound.Plugin.Safety;
 using Dalamud.Bindings.ImGui;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
@@ -181,6 +182,7 @@ public sealed partial class ModuleWindow
     {
         var quick = plugin.Configuration.QuickCommands.Outfits;
         DrawCommandRow("outfitQuickFixed", canSend, new RowCommand("Unlock outfit", "outfit unlock", FixedActionIds.UnlockOutfit, "Lets your Sub change outfits again."));
+        DrawOutfitStripSection(canSend);
 
         if (quick.Count == 0)
         {
@@ -192,5 +194,105 @@ public sealed partial class ModuleWindow
         DrawSavedQuickListDetail("outfitQuick", quick, canSend,
             cmd => new ListDetailItem("", cmd.Label, OwnerLockOption.IsOutfitNotLocked(cmd) ? "not locked" : null),
             "No outfits imported yet.");
+    }
+
+    private const string OutfitStripNeedsUpdate = "Your Sub's Oathbound needs an update to strip pieces.";
+
+    /// One piece at a time only: there is deliberately no button that strips every slot.
+    private void DrawOutfitStripSection(bool canSend)
+    {
+        using var _ = Section.Begin("outfitStrip", "Strip pieces");
+        var pairing = plugin.Configuration.GetActivePairing() is { Direction: PairingDirection.OwnerSide, IsPaired: true } p ? p : null;
+        var supported = pairing?.PeerOutfitStrip == true;
+        if (pairing is not null && !supported)
+        {
+            Status.Line(StatusKind.Caution, OutfitStripNeedsUpdate);
+            return;
+        }
+        var blocked = !canSend ? SendReadiness.NoSubReason : null;
+        var stripped = (pairing is null ? null : plugin.OwnerStatusEstimates.ForBanner(pairing)?.StrippedSlots)
+            ?? new HashSet<ApiEquipSlot>();
+
+        var spacing = ImGui.GetStyle().ItemSpacing.X;
+        var labelWidth = GearSlots.Strippable.Max(s => ImGui.CalcTextSize(StripSlotLabel(s)).X);
+        var rowWidth = labelWidth + spacing + ActionsWidth("Strip") + spacing + ImGui.CalcTextSize(StripOffTag).X;
+        var startX = ImGui.GetCursorPosX();
+        var fullWidth = ImGui.GetContentRegionAvail().X;
+        var columnGap = Scaled(24);
+        // Gear on the left, accessories on the right, like the game's character panel; one column when narrow.
+        var twoColumns = fullWidth >= rowWidth * 2 + columnGap;
+        var half = GearSlots.Strippable.Count / 2;
+
+        if (twoColumns)
+        {
+            for (var i = 0; i < half; i++)
+            {
+                DrawStripRow(GearSlots.Strippable[i], startX, labelWidth, stripped, blocked);
+                ImGui.SameLine(startX + rowWidth + columnGap);
+                DrawStripRow(GearSlots.Strippable[i + half], startX + rowWidth + columnGap, labelWidth, stripped, blocked);
+            }
+        }
+        else
+        {
+            foreach (var slot in GearSlots.Strippable)
+                DrawStripRow(slot, startX, labelWidth, stripped, blocked);
+        }
+
+        ImGui.Spacing();
+        var count = stripped.Count;
+        var dressAllWidth = ActionsWidth("Dress all");
+        if (count > 0)
+        {
+            ImGui.AlignTextToFramePadding();
+            Status.Inline(StatusKind.Info, count == 1 ? "1 piece off" : $"{count} pieces off");
+            ImGui.SameLine();
+        }
+        // Always available: the estimate can miss a piece the Sub put back on (or didn't) themselves.
+        ImGui.SetCursorPosX(Math.Max(ImGui.GetCursorPosX(), startX + fullWidth - dressAllWidth));
+        SendButton.Draw(plugin, new SendSpec("outfitDressAll", "Dress all")
+        {
+            Command = plugin.CommandComposer.OutfitDress(null),
+            Help = "Puts back every piece you took off.",
+            BlockedReason = blocked,
+        });
+    }
+
+    private const string StripOffTag = "off";
+
+    private static string StripSlotLabel(ApiEquipSlot slot)
+    {
+        var name = GearSlots.SlotName(slot);
+        return char.ToUpperInvariant(name[0]) + name[1..];
+    }
+
+    /// One button per slot, following the estimate: Strip while the piece is on, Dress once it's off.
+    private void DrawStripRow(ApiEquipSlot slot, float x, float labelWidth, IReadOnlySet<ApiEquipSlot> stripped, string? blocked)
+    {
+        var name = GearSlots.SlotName(slot);
+        var word = GearSlots.WireWord(slot);
+        var isStripped = stripped.Contains(slot);
+        ImGui.SetCursorPosX(x);
+        ImGui.AlignTextToFramePadding();
+        ImGui.TextUnformatted(StripSlotLabel(slot));
+        ImGui.SameLine(x + labelWidth + ImGui.GetStyle().ItemSpacing.X);
+        var spec = isStripped
+            ? new SendSpec($"outfitDress_{word}", "Dress")
+            {
+                Command = plugin.CommandComposer.OutfitDress(slot),
+                Help = $"Puts back what your Sub wore on {name} before you took it off.",
+                BlockedReason = blocked,
+            }
+            : new SendSpec($"outfitStrip_{word}", "Strip")
+            {
+                Command = plugin.CommandComposer.OutfitStrip(slot),
+                Help = $"Takes off your Sub's {name} and keeps it off until you dress them, unlock or revert.",
+                BlockedReason = blocked,
+            };
+        SendButton.Draw(plugin, spec);
+        if (isStripped)
+        {
+            ImGui.SameLine();
+            Status.Inline(StatusKind.Info, StripOffTag);
+        }
     }
 }

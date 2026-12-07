@@ -27,6 +27,8 @@ public sealed class CharacterRecord
     /// Understands the leash's `style:` option; each type beyond the Chain it accepts is its own `leash-<type>` entry.
     public const string LeashTypesFeature = "leashtypes";
     public const string LeashTypePrefix = "leash-";
+    /// Understands `outfit strip <slot>` and `outfit dress <slot|all>`.
+    public const string OutfitStripFeature = "outfitstrip";
 }
 
 public sealed class CharacterRecordEntry

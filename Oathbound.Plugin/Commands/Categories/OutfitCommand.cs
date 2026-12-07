@@ -8,6 +8,16 @@ using Glamourer.Api.Enums;
 
 namespace Oathbound.Plugin.Commands;
 
+public enum StripResult
+{
+    Stripped,
+    Unavailable,
+    AlreadyStripped,
+    HeldBy,
+    Failed,
+    AlreadyEmpty,
+}
+
 /// Alias-triggered outfit changes plus the Owner's force-apply, which locks out the Sub's own aliases until released.
 /// Locking only locks the slots the design changes.
 public sealed class OutfitCommand
@@ -16,6 +26,10 @@ public sealed class OutfitCommand
 
     /// Restraints may take over slots this owner holds.
     public const string SlotLockOwner = Owner;
+
+    /// The Owner's strips, a separate owner so an outfit apply (which drops the "Outfit" locks) never ends them, and so
+    /// a strip over a locked outfit sets the outfit's piece aside instead of replacing it. Must not start with "Outfit:".
+    public const string StripOwner = "OutfitStrip";
 
     private readonly PluginConfig config;
     private readonly GlamourerIpc glamourer;
@@ -45,6 +59,7 @@ public sealed class OutfitCommand
         this.slotLocks = slotLocks;
         this.runtimeState = runtimeState;
         this.moodles = moodles;
+        PruneStripRecords();
     }
 
     public (bool Success, string? Reason) Apply(OutfitAliasDefinition alias)
@@ -64,14 +79,16 @@ public sealed class OutfitCommand
         if (runtimeState.OutfitForceLocked)
             return false;
 
+        var hadStrips = slotLocks.DropLock(StripOwner, promote: false);
         var hadLock = slotLocks.DropLock(Owner);
         var hadMoodle = moodles.Ledger.Release(AttachedMoodleLedger.OutfitSource);
-        return hadLock || hadMoodle;
+        return hadStrips || hadLock || hadMoodle;
     }
 
     /// The Owner only knows the design's name. The default moodle comes from the first alias for this design that has one.
-    /// `lockOutfit` false is `outfit wear`: nothing is locked, unless it has a timer.
-    public (bool Success, string? Reason) ForceApply(string designName, string? moodleOverride = null, bool lockOutfit = true, DateTime? expiresAtUtc = null)
+    /// `lockOutfit` false is `outfit wear`: nothing is locked, unless it has a timer. `replaceStrips` ends the strips on
+    /// the slots the design changes, so the design shows there.
+    public (bool Success, string? Reason) ForceApply(string designName, string? moodleOverride = null, bool lockOutfit = true, DateTime? expiresAtUtc = null, bool replaceStrips = true)
     {
         lockOutfit |= expiresAtUtc is not null;
         var design = config.WardrobeMapping.LocalDesigns.Values
@@ -80,6 +97,8 @@ public sealed class OutfitCommand
             return (false, $"no wardrobe design named \"{designName}\" in your Sub's scanned catalog.");
 
         var aliasMoodle = config.Aliases.Outfits.FirstOrDefault(a => a.DesignId == design.DesignId && a.AttachedMoodle is not null)?.AttachedMoodle;
+        if (replaceStrips)
+            ReleaseStripsOn(glamourer.GetDesignEquipSlots(design.DesignId));
         var (success, reason) = ApplyDesign(design.DesignId, designName, lockOutfit, aliasMoodle, moodleOverride);
         if (!success)
             return (false, reason);
@@ -95,10 +114,11 @@ public sealed class OutfitCommand
 
     /// The Owner's `revert all`: every slot an outfit changed gets back what it showed before the first outfit, slot by
     /// slot; a slot a restraint or the collar still locks keeps its piece. The caller releases restraints first.
+    /// Strips are left alone; `revert all` ends them separately with ReleaseStrips.
     public bool RevertToBase()
     {
         RevertedToBase?.Invoke();
-        ForceUnlock();
+        ForceUnlock(includeStrips: false);
         runtimeState.OutfitName = null;
         var reverted = slotLocks.Release(Owner);
         slotLocks.VerifySoon();
@@ -115,9 +135,12 @@ public sealed class OutfitCommand
         return true;
     }
 
-    /// Ends the lock only; the outfit stays on.
-    public bool ForceUnlock()
+    /// Ends the lock only; the outfit stays on. `includeStrips` also ends the hold on stripped slots, which keep
+    /// showing nothing until the Sub puts something on.
+    public bool ForceUnlock(bool includeStrips = true)
     {
+        // Before the outfit's own locks, so the outfit piece set aside under a strip is dropped rather than shown again.
+        var hadStrips = includeStrips && slotLocks.DropLock(StripOwner, promote: false);
         var hadLock = slotLocks.DropLock(Owner);
         runtimeState.OutfitForceLocked = false;
         if (config.OwnerLocks.Outfit is not null)
@@ -126,14 +149,97 @@ public sealed class OutfitCommand
             config.Save();
         }
         var hadMoodle = moodles.Ledger.Release(AttachedMoodleLedger.OutfitSource);
-        return hadLock || hadMoodle;
+        return hadStrips || hadLock || hadMoodle;
     }
 
-    /// A timed lock ran out: unlike the Owner's unlock, the punishment outfit comes off too.
+    /// A timed lock ran out: unlike the Owner's unlock, the punishment outfit and every strip come off too.
     public void ExpireLock()
     {
         Plugin.Log.Information($"Timed outfit lock on \"{config.OwnerLocks.Outfit?.DesignName}\" expired - reverting.");
         RevertToBase();
+        ReleaseStrips();
+    }
+
+    /// Slots held stripped right now, including one a restraint or the collar covers for the moment.
+    public IReadOnlyList<ApiEquipSlot> StrippedSlots =>
+        GearSlots.Strippable.Where(s => slotLocks.LockOwner(s) == StripOwner || slotLocks.SetAsideOwner(s) == StripOwner).ToList();
+
+    public (StripResult Result, string? Detail) Strip(ApiEquipSlot slot)
+    {
+        if (!glamourer.IsAvailable)
+            return (StripResult.Unavailable, null);
+        var lockOwner = slotLocks.LockOwner(slot);
+        if (lockOwner == StripOwner || slotLocks.SetAsideOwner(slot) == StripOwner)
+            return (StripResult.AlreadyStripped, null);
+        if (lockOwner is not null && lockOwner != Owner)
+            return (StripResult.HeldBy, lockOwner);
+        if (glamourer.GetEquipSlotValue(slot) is not { } worn)
+            return (StripResult.Failed, "Glamourer couldn't report what the slot shows.");
+        if (GearSlots.IsNothing(slot, worn.ItemId))
+            return (StripResult.AlreadyEmpty, null);
+        // Left over from a strip an unlock ended: the Sub may have dressed since, and a dress must put that back instead.
+        if (slotLocks.ClaimedSlots(StripOwner).Contains(slot))
+            slotLocks.ForgetClaim(StripOwner, [slot]);
+        var nothing = new Dictionary<ApiEquipSlot, SlotLockValue> { [slot] = new(GearSlots.NothingId(slot), 0, 0) };
+        if (!slotLocks.TryLock(StripOwner, nothing, [Owner]))
+            return (StripResult.Failed, "Glamourer couldn't take the piece off.");
+
+        config.OwnerLocks.OutfitStrips.RemoveAll(r => r.Slot == slot);
+        config.OwnerLocks.OutfitStrips.Add(new OutfitStripRecord { Slot = slot, ByPairingId = CommandSourcePairingId });
+        config.Save();
+        slotLocks.VerifySoon();
+        return (StripResult.Stripped, null);
+    }
+
+    /// Ends the strip on `slot` (null: every strip) and puts back what it showed before; false if nothing was stripped.
+    /// Under a restraint or the collar, the earlier piece comes back when that lock ends.
+    public bool Dress(ApiEquipSlot? slot)
+    {
+        var slots = slotLocks.HeldSlots(StripOwner).Where(s => slot is null || s == slot).ToList();
+        if (slots.Count == 0)
+            return false;
+        slotLocks.ReleaseSlots(StripOwner, slots);
+        PruneStripRecords();
+        slotLocks.VerifySoon();
+        return true;
+    }
+
+    /// Ends every strip and puts back what each slot showed before it.
+    public bool ReleaseStrips()
+    {
+        var released = slotLocks.Release(StripOwner);
+        PruneStripRecords();
+        return released;
+    }
+
+    /// Ends the strips a pairing that is gone made; strips from no pairing (a local test) stay until released.
+    public void ReleaseStripsWhere(Func<Guid, bool> pairingGone)
+    {
+        var slots = config.OwnerLocks.OutfitStrips.Where(r => r.ByPairingId is { } id && pairingGone(id)).Select(r => r.Slot).ToList();
+        if (slots.Count == 0)
+            return;
+        Plugin.Log.Information($"Outfit strips on {string.Join(", ", slots)} ended: the pairing that made them is gone.");
+        slotLocks.ReleaseSlots(StripOwner, slots);
+        config.OwnerLocks.OutfitStrips.RemoveAll(r => slots.Contains(r.Slot));
+        config.Save();
+        PruneStripRecords();
+    }
+
+    private void ReleaseStripsOn(IEnumerable<ApiEquipSlot> slots)
+    {
+        var covered = slotLocks.HeldSlots(StripOwner).Intersect(slots).ToList();
+        if (covered.Count == 0)
+            return;
+        slotLocks.ReleaseSlots(StripOwner, covered);
+        PruneStripRecords();
+    }
+
+    /// A record outlives its strip only after something ended it outside this class (panic, an older version).
+    private void PruneStripRecords()
+    {
+        var held = slotLocks.HeldSlots(StripOwner);
+        if (config.OwnerLocks.OutfitStrips.RemoveAll(r => !held.Contains(r.Slot)) > 0)
+            config.Save();
     }
 
     /// A slot already locked by another owner (e.g. the collar's Neck) is restored right after the apply, so it never

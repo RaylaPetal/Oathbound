@@ -66,6 +66,7 @@ public sealed class WorldStrokeRenderer : IDisposable
         if (frameDrawList is not null) return new Batch(frameDrawList);
         var overUi = config.DrawOverGameUi;
         var drawList = PctService.Draw(hints: overUi ? OverUiHints : Hints);
+        LastBeginRefused = drawList is null;
         if (drawList is null) return null;
         if (!overUi)
         {
@@ -76,6 +77,13 @@ public sealed class WorldStrokeRenderer : IDisposable
         frameDrawList = drawList;
         return new Batch(drawList);
     }
+
+    /// Whether the last frame's draw list was refused (cutscene, faded screen).
+    public bool LastBeginRefused { get; private set; }
+
+    public string DebugState =>
+        $"Pictomancy {(pictomancy is null ? "off (flat fallback)" : "on")}, {uiRects.Count} window cut-outs, " +
+        $"draw list {(LastBeginRefused ? "refused" : "given")}, over windows {config.DrawOverGameUi}";
 
     /// Subscribed to UiBuilder.Draw after every renderer, so all of a frame's strokes are submitted together.
     public void EndFrame()
@@ -112,6 +120,33 @@ public sealed class WorldStrokeRenderer : IDisposable
                     continue;
                 flat.AddLine(a, b, color, thickness);
             }
+        }
+
+        public void Triangle(Vector3 a, Vector3 b, Vector3 c, uint color)
+        {
+            if (drawList is not null)
+            {
+                drawList.AddTriangleFilled(a, b, c, color);
+                return;
+            }
+            if (!Plugin.GameGui.WorldToScreen(a, out var sa) || !Plugin.GameGui.WorldToScreen(b, out var sb) ||
+                !Plugin.GameGui.WorldToScreen(c, out var sc))
+                return;
+            ImGui.GetBackgroundDrawList().AddTriangleFilled(sa, sb, sc, color);
+        }
+
+        public void Quad(Vector3 a, Vector3 b, Vector3 c, Vector3 d, uint color)
+        {
+            if (drawList is not null)
+            {
+                drawList.AddQuadFilled(a, b, c, d, color);
+                return;
+            }
+            // A face with a corner behind the camera would project to a wrapped point; skip it.
+            if (!Plugin.GameGui.WorldToScreen(a, out var sa) || !Plugin.GameGui.WorldToScreen(b, out var sb) ||
+                !Plugin.GameGui.WorldToScreen(c, out var sc) || !Plugin.GameGui.WorldToScreen(d, out var sd))
+                return;
+            ImGui.GetBackgroundDrawList().AddQuadFilled(sa, sb, sc, sd, color);
         }
 
         public void Dispose() { }

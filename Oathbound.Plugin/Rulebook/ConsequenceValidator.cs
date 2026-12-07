@@ -43,6 +43,11 @@ public static class ConsequenceValidator
 
         switch (word.ToLowerInvariant())
         {
+            case "outfit":
+                var verb = rest.Split(' ', 2)[0];
+                return verb.Equals("strip", StringComparison.OrdinalIgnoreCase) || verb.Equals("dress", StringComparison.OrdinalIgnoreCase)
+                    ? "Stripping pieces can't be a rulebook consequence."
+                    : null;
             case "revert":
                 return rest.Equals("all", StringComparison.OrdinalIgnoreCase) ? null : "Only \"revert all\" is allowed.";
             case DeckWord:

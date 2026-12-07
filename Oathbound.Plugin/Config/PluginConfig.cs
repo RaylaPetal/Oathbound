@@ -153,6 +153,9 @@ public class PairingState
     /// doesn't know leash types, so they only get a bare `leash`.
     public List<string>? PeerLeashTypes { get; set; }
 
+    /// Owner side: the Sub's character record says it understands `outfit strip` / `outfit dress`.
+    public bool PeerOutfitStrip { get; set; }
+
     /// Owner side: the leash look last equipped for this Sub, formatted as on the wire.
     public string? LastLeashLook { get; set; }
     public bool AskLeashLook { get; set; }
@@ -1103,6 +1106,8 @@ public sealed class OwnerLockState
     public TitleLock? Title { get; set; }
     public OutfitLock? Outfit { get; set; }
     public List<MoodleLock> Moodles { get; set; } = new();
+    /// Which pairing took each piece off; the pieces themselves are held by SlotLockManager.
+    public List<OutfitStripRecord> OutfitStrips { get; set; } = new();
 }
 
 [Serializable]
@@ -1122,6 +1127,13 @@ public sealed class OutfitLock
     public string DesignName { get; set; } = "";
     public Guid? ByPairingId { get; set; }
     public DateTime? ExpiresAtUtc { get; set; }
+}
+
+[Serializable]
+public sealed class OutfitStripRecord
+{
+    public ApiEquipSlot Slot { get; set; }
+    public Guid? ByPairingId { get; set; }
 }
 
 /// A moodle from the Sub's library (`StatusId`), or one the Owner wrote (`Custom`, re-applied from its data).
@@ -1363,6 +1375,9 @@ public class PluginConfig : IPluginConfiguration
     public bool ShowLeashLine { get; set; } = true;
 
     public LeashStyle LeashStyle { get; set; } = LeashStyle.Chain;
+
+    /// Experimental and needs Penumbra, so off until the viewer turns it on.
+    public bool Show3DLeash { get; set; }
 
     /// Leash lines, drawn restraints and cage bounds share one draw list, so this covers all three.
     public bool DrawOverGameUi { get; set; }

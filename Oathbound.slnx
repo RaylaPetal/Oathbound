@@ -10,6 +10,9 @@
   <Project Path="Oathbound.Plugin/Oathbound.Plugin.csproj">
     <Platform Project="x64" />
   </Project>
+  <Project Path="Oathbound.Plugin.Tests/Oathbound.Plugin.Tests.csproj">
+    <Platform Project="x64" />
+  </Project>
   <Project Path="Penumbra.Api/Penumbra.Api.csproj">
     <Platform Project="x64" />
   </Project>

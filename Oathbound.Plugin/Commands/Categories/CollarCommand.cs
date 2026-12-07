@@ -173,8 +173,8 @@ public sealed class CollarCommand
             return false;
 
         var heldBefore = slotLocks.HasLock(Owner);
-        // A lost game's penalty yields to the collar; the slot is bare again if the collar comes off first.
-        if (!slotLocks.TryLock(Owner, pieces, [Games.StripService.PenaltyOwner]))
+        // A lost game's penalty or an Owner's strip yields to the collar; the slot is bare again if the collar comes off first.
+        if (!slotLocks.TryLock(Owner, pieces, [Games.StripService.PenaltyOwner, OutfitCommand.StripOwner]))
         {
             // TryLock doesn't roll back a Glamourer failure on the second slot; don't leave half a collar locked.
             if (!heldBefore && slotLocks.HasLock(Owner))
