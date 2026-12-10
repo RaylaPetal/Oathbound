@@ -9,7 +9,7 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.7.0", "2026-12-07", "Strip pieces and a real leash",
+        new("0.3.7.0", "2026-12-10", "Strip pieces and a real leash",
         [
             new("New",
             [

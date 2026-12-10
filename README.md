@@ -269,7 +269,7 @@ further, and you should decide for yourself before turning them on:
   character is changed, and it's removed when the leash ends, on your safeword, when you change area or when you turn
   it off. When Penumbra won't give that object its own files, they go to every Zazel minion on your screen instead,
   so while it's on, someone else's Zazel near you can show as a leash too (again only on your screen), and every 3D
-  leash shares one look. It's new and hasn't been tested much, so if anything goes wrong it turns itself off for the session and the
+  leash shares one look. If anything goes wrong it turns itself off for the session and the
   leash is drawn as a line again.
 - **Teleport** moves your character for you: it changes world, teleports, and then walks, rides or
   flies your character across the open world or a housing ward to your Owner, with your own movement
