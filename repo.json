@@ -3,8 +3,8 @@
     "Author": "Rayla Petal",
     "Name": "Oathbound",
     "InternalName": "Oathbound.Plugin",
-    "AssemblyVersion": "0.3.6.3",
-    "TestingAssemblyVersion": "0.3.7.0",
+    "AssemblyVersion": "0.3.7.0",
+    "TestingAssemblyVersion": null,
     "Description": "A consent-based collar control plugin. Commands between paired players travel end-to-end encrypted through the Oathbound Cloudflare relay, never as game chat; the relay also handles pairing and encrypted catalog sync, while gameplay actions stay local to the Sub's client.",
     "Punchline": "Consent-based Owner/Sub control: outfit, title, gesture, and leash.",
     "IconUrl": "https://raw.githubusercontent.com/RaylaPetal/Oathbound/master/Oathbound.Plugin/images/icon.png",
@@ -20,11 +20,11 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.3/latest.zip",
-    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0-testing/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.6.3/latest.zip",
-    "LastUpdate": "1796657827",
+    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0/latest.zip",
+    "LastUpdate": "1796939196",
     "Changelog": "0.3.7.0 - Strip pieces and a real leash\n\nNew:\n- Outfit > Strip pieces: take your Sub's gear off one piece at a time - head, body, hands, legs, feet, earrings, necklace, bracelets or either ring. A stripped piece stays off until you press Dress (or Dress all), unlock or revert their outfit, or they use their safeword or unpair. There's no button that strips everything at once.\n- Stripping works over a locked outfit: the outfit's piece is set aside and comes back when you dress that slot. Putting on a new outfit dresses only the slots it changes.\n- Your Sub sees \"Taken off by your Owner\" with the stripped pieces in their header, and your module shows which pieces are off.\n- Stripping and dressing can't be rulebook consequences. A Sub on an older version can't be stripped; the module says they need to update.\n- The leash now hangs and moves like a real one: it swings, settles when you stop, rests on the ground and follows stairs and slopes, and keeps out of both bodies. It only lets out as much slack as the distance needs - the rest stays in your hand - and appears already at rest instead of dropping in.\n- Each chain link is shaded as it turns toward the light, and a soft shadow lies on the ground under the leash up close. A hitching post's rope moves the same way.\n- Follow / Leash > Leash line > 3D leash (experimental): with Penumbra installed, shows the (at most four) leashes nearest you as a 3D model that follows the leash. Off by default and only on your screen - nothing is sent and no character is changed. While it's on, someone else's Zazel minion near you may show as a leash too. If anything goes wrong it turns itself off for the session and the leash is drawn as before.",
-    "TestingDalamudApiLevel": 15
+    "TestingDalamudApiLevel": null
   }
 ]
