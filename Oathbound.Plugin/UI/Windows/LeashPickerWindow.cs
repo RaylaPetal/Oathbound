@@ -39,12 +39,16 @@ public sealed class LeashPickerWindow : Window
             plugin.LeashPickerWindow.Open(pairing, command);
             return true;
         }
-        // An older Sub only gets a bare leash; a remembered type they no longer allow falls back to the Chain.
         if (pairing.PeerLeashTypes is null)
             return false;
-        plugin.SendCommand(pairing, LeashLookOption.Insert(command, ToSend(plugin.Configuration, pairing)));
+        plugin.SendCommand(pairing, InsertRemembered(plugin.Configuration, pairing, command));
         return true;
     }
+
+    /// The leash with the look last chosen for this Sub, without asking.
+    /// An older Sub only gets a bare leash; a remembered type they no longer allow falls back to the Chain.
+    internal static string InsertRemembered(PluginConfig config, PairingState pairing, string command) =>
+        pairing.PeerLeashTypes is null || !IsPlainLeash(command) ? command : LeashLookOption.Insert(command, ToSend(config, pairing));
 
     /// `leash` with its own options, but not leash travel and not one that already names a look.
     private static bool IsPlainLeash(string command)

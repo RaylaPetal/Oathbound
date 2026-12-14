@@ -132,6 +132,19 @@ public sealed class SubHarness : IDisposable
         return (new CollarCommand(Config, SlotLocks, RuntimeState, Moodles), preset.Id);
     }
 
+    /// The Sub's real restraint command over this harness's slot locks. Its gag service hooks game chat when built, so
+    /// it's built without its constructor, with only the fields taking a restraint off reads.
+    public RestraintCommand Restraints()
+    {
+        var penumbra = new PenumbraIpc(Config);
+        var gag = (ChatGagService)System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(typeof(ChatGagService));
+        const BindingFlags field = BindingFlags.Instance | BindingFlags.NonPublic;
+        typeof(ChatGagService).GetField("activeCustomizePresets", field)!.SetValue(gag, new Dictionary<string, Guid>());
+        typeof(ChatGagService).GetField("customizePlusIpc", field)!.SetValue(gag, new CustomizePlusIpc());
+        return new RestraintCommand(Config, Glamourer, penumbra, SlotLocks, new RestrictionRuleManager(), RuntimeState,
+            new TemporaryModSettingsCoordinator(penumbra), gag, new CatalogStore(), Moodles);
+    }
+
     public ulong On(ApiEquipSlot slot) => Game.ItemOn(slot);
 
     public void Dispose() => SlotLocks.Dispose();

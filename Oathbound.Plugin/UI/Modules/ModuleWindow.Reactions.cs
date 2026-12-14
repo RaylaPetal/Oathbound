@@ -187,6 +187,7 @@ public sealed partial class ModuleWindow
         if (rule.ItemId is > 0) actions.Add($"wear {(rule.ItemLabel.Length > 0 ? rule.ItemLabel : "an item")}");
         if (!string.IsNullOrWhiteSpace(rule.ModDirectory)) actions.Add($"turn on {(rule.ModName.Length > 0 ? rule.ModName : rule.ModDirectory)}");
         if (rule.MoodleId is not null) actions.Add($"apply {MoodlesTextFormat.StripMarkup(rule.MoodleLabel)}");
+        if (rule.HasRestraint) actions.Add($"put on {ReactionRestraintName(rule) ?? $"{rule.RestraintLabel} (missing)"}");
         if (!string.IsNullOrWhiteSpace(rule.ChatMessage)) actions.Add($"say \"{rule.ChatMessage.Trim()}\"");
         return $"{when}: {(actions.Count == 0 ? "no action" : string.Join(", ", actions))} (cooldown {rule.EffectiveCooldownSeconds}s)";
     }
@@ -251,6 +252,7 @@ public sealed partial class ModuleWindow
         DrawGatedReactionAction(DependencyId.Glamourer, () => DrawReactionItem(draft));
         DrawGatedReactionAction(DependencyId.Penumbra, () => DrawReactionMod(draft));
         DrawGatedReactionAction(DependencyId.Moodles, () => DrawReactionMoodle(draft));
+        DrawReactionRestraint(draft);
         DrawReactionChat(draft);
 
         Section.SubHeading("Cooldown");
@@ -512,6 +514,60 @@ public sealed partial class ModuleWindow
         else
             reactionMoodles = null;
         IconGlyph.HelpMarker("One of your own Moodles statuses. It lasts as long as you set it to in Moodles.");
+    }
+
+    /// Null when the reaction's restraint no longer exists (or it has none).
+    private string? ReactionRestraintName(ReactionRule rule) =>
+        ReactionRestraintChoices().FirstOrDefault(c => c.Kind == rule.RestraintKind && c.Id == rule.RestraintId).Name;
+
+    /// A configured mod restraint without an item or rules can't be put on, so it isn't offered.
+    private IEnumerable<(OwnRestraintKind Kind, string Id, string Name)> ReactionRestraintChoices()
+    {
+        var mapping = plugin.Configuration.RestraintMapping;
+        foreach (var device in mapping.Devices.Values.OrderBy(d => d.Name, StringComparer.OrdinalIgnoreCase))
+            yield return (OwnRestraintKind.Device, device.Id, device.Name.Trim().Length > 0 ? device.Name.Trim() : "(unnamed restraint)");
+        foreach (var mod in mapping.ConfiguredMods.Where(m => m.ItemId is not null && m.Rules.Count > 0)
+                     .OrderBy(m => m.Alias.Trim().Length > 0 ? m.Alias : m.Name, StringComparer.OrdinalIgnoreCase))
+            yield return (OwnRestraintKind.ConfiguredMod, mod.CatalogId, mod.Alias.Trim().Length > 0 ? mod.Alias.Trim() : mod.Name);
+    }
+
+    private void DrawReactionRestraint(ReactionRule draft)
+    {
+        using var _ = ImRaii.PushId("reactionRestraint");
+        ImGui.TextUnformatted("Put on a restraint");
+        var choices = ReactionRestraintChoices().ToList();
+        var name = ReactionRestraintName(draft);
+        var current = !draft.HasRestraint ? "None" : name ?? $"{draft.RestraintLabel} (missing)";
+        ItemWidth(260);
+        if (ImGui.BeginCombo("##restraint", current))
+        {
+            if (ImGui.Selectable("None", !draft.HasRestraint))
+            {
+                draft.RestraintKind = null;
+                draft.RestraintId = "";
+                draft.RestraintLabel = "";
+            }
+            if (choices.Count == 0)
+                ImGui.TextDisabled("You have no restraints yet - make one in Restraints.");
+            foreach (var choice in choices)
+            {
+                if (ImGui.Selectable($"{choice.Name}##{choice.Kind}{choice.Id}", draft.RestraintKind == choice.Kind && draft.RestraintId == choice.Id))
+                {
+                    draft.RestraintKind = choice.Kind;
+                    draft.RestraintId = choice.Id;
+                    draft.RestraintLabel = choice.Name;
+                }
+            }
+            ImGui.EndCombo();
+        }
+        IconGlyph.HelpMarker("One of your own restraints, with its gear and all its restrictions, put on unlocked. It stays on until you take it off or panic. If you're already wearing it, nothing changes.");
+        if (draft.HasRestraint && name is null)
+            Status.Line(StatusKind.Caution, $"\"{draft.RestraintLabel}\" isn't one of your restraints any more, so nothing will be put on.");
+        if (draft.HasRestraint && !plugin.Configuration.TosAcknowledged)
+        {
+            Status.Line(StatusKind.Caution, "Restraints are only put on once you accept the automation-risk acknowledgement in Settings.");
+            DrawOpenSettingsButton("Open Settings##reactionRestraintTos", SettingsTab.Tos);
+        }
     }
 
     private static void DrawReactionChat(ReactionRule draft)

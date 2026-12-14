@@ -6,6 +6,7 @@ using Oathbound.Plugin.Commands;
 using Oathbound.Plugin.Config;
 using Oathbound.Plugin.Ipc;
 using Dalamud.Bindings.ImGui;
+using Dalamud.Game.ClientState.Keys;
 using Dalamud.Interface;
 using Dalamud.Interface.Utility.Raii;
 using Dalamud.Interface.Windowing;
@@ -434,6 +435,7 @@ public sealed partial class ModuleWindow
             DrawOptionRows("ownerLeashOptions", leashRows.ToArray());
         }
 
+        DrawLeashHotkeySection();
         DrawHitchingPostSection(canSend);
 
         if (quick.Count == 0)
@@ -443,5 +445,50 @@ public sealed partial class ModuleWindow
         IconGlyph.WrappedDisabled("Saved by an older version - your Sub's plugin now only understands leash / unleash, so these can be removed.");
         foreach (var cmd in quick.ToArray())
             DrawSavedQuickRow(cmd, quick, canSend);
+    }
+
+    private static readonly string[] LeashHotkeyModeNames = ["Press to leash, press again to unleash", "Leashed only while held"];
+
+    private void DrawLeashHotkeySection()
+    {
+        var config = plugin.Configuration;
+        var hotkey = plugin.LeashHotkey;
+        using var box = Section.Begin("leashHotkey", "Leash hotkey");
+        DrawOptionRows("leashHotkeyOptions",
+            new OptionRow("Key", "Leashes or unleashes the Sub selected at the top, sending the same leash as the Leash button. The game still sees the key too.", _ =>
+            {
+                if (hotkey.Capturing)
+                {
+                    ImGui.AlignTextToFramePadding();
+                    Status.Line(StatusKind.Info, "Press the key to use (Escape cancels)...");
+                    ContinueRowOrWrap(ButtonWidth("Cancel"));
+                    if (ImGui.Button("Cancel##leashHotkeyCapture"))
+                        hotkey.CancelCapture();
+                    return;
+                }
+                var bound = config.LeashHotkey != VirtualKey.NO_KEY;
+                if (ImGui.Button($"{(bound ? config.LeashHotkey.GetFancyName() : "Not set")}##leashHotkeyBind"))
+                    hotkey.BeginCapture();
+                if (ImGui.IsItemHovered())
+                    ImGui.SetTooltip("Click, then press the key to use.");
+                if (bound)
+                {
+                    ContinueRowOrWrap(ButtonWidth("Clear"));
+                    if (ImGui.Button("Clear##leashHotkey"))
+                        hotkey.Clear();
+                }
+                if (hotkey.CaptureError is { } error)
+                    Status.Line(StatusKind.Error, error);
+            }),
+            new OptionRow("Mode", "Press toggles the leash; Hold keeps your Sub leashed only while you hold the key down.", width =>
+            {
+                var mode = (int)config.LeashHotkeyMode;
+                ImGui.SetNextItemWidth(Math.Min(width, Scaled(280)));
+                if (ImGui.Combo("##leashHotkeyMode", ref mode, LeashHotkeyModeNames, LeashHotkeyModeNames.Length))
+                {
+                    config.LeashHotkeyMode = (LeashHotkeyMode)mode;
+                    config.Save();
+                }
+            }));
     }
 }

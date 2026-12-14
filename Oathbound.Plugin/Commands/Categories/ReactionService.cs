@@ -44,6 +44,7 @@ public sealed class ReactionService : IDisposable
     private readonly TemporaryModSettingsCoordinator modSettings;
     private readonly MoodlesIpc moodles;
     private readonly RestrictionRuleManager restrictionRules;
+    private readonly RestraintCommand restraints;
 
     private readonly ConcurrentQueue<ChatEvent> chatEvents = new();
     private readonly Dictionary<string, long> lastFiredTicks = new();
@@ -54,7 +55,8 @@ public sealed class ReactionService : IDisposable
     public long? LastFired(string reactionId) => lastFiredTicks.TryGetValue(reactionId, out var t) ? t : null;
 
     public ReactionService(PluginConfig config, SubRuntimeState runtimeState, EmoteWatcher emoteWatcher, GlamourerIpc glamourer, SlotLockManager slotLocks,
-        PenumbraIpc penumbra, TemporaryModSettingsCoordinator modSettings, MoodlesIpc moodles, RestrictionRuleManager restrictionRules)
+        PenumbraIpc penumbra, TemporaryModSettingsCoordinator modSettings, MoodlesIpc moodles, RestrictionRuleManager restrictionRules,
+        RestraintCommand restraints)
     {
         this.config = config;
         this.runtimeState = runtimeState;
@@ -65,6 +67,7 @@ public sealed class ReactionService : IDisposable
         this.modSettings = modSettings;
         this.moodles = moodles;
         this.restrictionRules = restrictionRules;
+        this.restraints = restraints;
         Plugin.ChatGui.ChatMessage += OnChatMessage;
     }
 
@@ -175,6 +178,8 @@ public sealed class ReactionService : IDisposable
         Run("item", () => EquipItem(rule));
         Run("mod", () => EnableMod(rule));
         Run("moodle", () => { if (rule.MoodleId is { } id) moodles.ApplyStatus(id); });
+        // After the gesture, which a restraint's pose or cuffs would block; after the item, so a restraint on its slot wins.
+        Run("restraint", () => WearRestraint(rule));
         Run("chat", () =>
         {
             if (string.IsNullOrWhiteSpace(rule.ChatMessage)) return;
@@ -216,6 +221,15 @@ public sealed class ReactionService : IDisposable
                 if (Plugin.TargetManager.Target?.GameObjectId == aim?.GameObjectId)
                     Plugin.TargetManager.Target = previousTarget;
             }, delayTicks: 1);
+    }
+
+    /// Restraint rules drive pose/movement automation, so the same acknowledgement Owner restraints need applies.
+    private void WearRestraint(ReactionRule rule)
+    {
+        if (rule is not { HasRestraint: true, RestraintKind: { } kind } || !config.TosAcknowledged)
+            return;
+        if (!restraints.WearOwn(kind, rule.RestraintId))
+            Plugin.Log.Warning($"Reaction restraint not put on: {restraints.LastFailureReason ?? "the apply failed"}.");
     }
 
     /// Never into a slot another feature holds locked.

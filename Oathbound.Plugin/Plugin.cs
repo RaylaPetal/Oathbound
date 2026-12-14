@@ -184,6 +184,7 @@ public sealed class Plugin : IDalamudPlugin
     public PanicHandler PanicHandler { get; }
 
     private bool panicHotkeyWasPressed;
+    public LeashHotkeyService LeashHotkey { get; }
     private DateTime nextRevocationOutboxRetryUtc = DateTime.MinValue;
     private DateTime nextRevocationCheckUtc = DateTime.MinValue;
     private DateTime nextPairStatusCheckUtc = DateTime.MinValue;
@@ -253,13 +254,13 @@ public sealed class Plugin : IDalamudPlugin
         ownerLocks = new OwnerLockService(Configuration, TitleCommand, OutfitCommand, MoodlesCommand);
         temporaryModSettings = new TemporaryModSettingsCoordinator(PenumbraIpc);
         GestureCommand = new GestureCommand(Configuration, PenumbraIpc, temporaryModSettings, CatalogStore, MovementLockService);
-        ReactionService = new ReactionService(Configuration, RuntimeState, EmoteWatcher, GlamourerIpc, SlotLockManager, PenumbraIpc, temporaryModSettings, MoodlesIpc, RestrictionRuleManager);
         // Before Follow: the leash rides Teleport's journey across areas.
         TeleportCommand = new TeleportCommand(Configuration, LifestreamIpc, VnavmeshIpc, MovementLockService);
         FollowCommand = new FollowCommand(Configuration, MovementLockService, RuntimeState, MoodlesCommand, TeleportCommand);
         CageService = new CageService(Configuration, MovementLockService, VnavmeshIpc, TeleportCommand, LifestreamIpc, MoodlesCommand);
         CollarCommand = new CollarCommand(Configuration, SlotLockManager, RuntimeState, MoodlesCommand);
         RestraintCommand = new RestraintCommand(Configuration, GlamourerIpc, PenumbraIpc, SlotLockManager, RestrictionRuleManager, RuntimeState, temporaryModSettings, ChatGagService, CatalogStore, MoodlesCommand);
+        ReactionService = new ReactionService(Configuration, RuntimeState, EmoteWatcher, GlamourerIpc, SlotLockManager, PenumbraIpc, temporaryModSettings, MoodlesIpc, RestrictionRuleManager, RestraintCommand);
         BlindfoldService.ActiveRules = () => RestraintCommand.Engaged.SelectMany(e => e.Rules);
         ChatGagService.LevelSource = () => RestraintCommand.ActiveGagLevel;
         ChatGagService.SoundsSource = () => Configuration.GagSounds;
@@ -379,6 +380,7 @@ public sealed class Plugin : IDalamudPlugin
         CommandPickerWindow = new CommandPickerWindow(this);
         ItemPickerWindow = new ItemPickerWindow(this);
         LeashPickerWindow = new LeashPickerWindow(this);
+        LeashHotkey = new LeashHotkeyService(this);
         FavoritesWindow = new FavoritesWindow(this);
         AchievementToastWindow = new AchievementToastWindow(this);
         QuickAccessMenuHost = new QuickAccessMenuHost(this);
@@ -673,6 +675,7 @@ public sealed class Plugin : IDalamudPlugin
                 PanicHandler.Panic();
             panicHotkeyWasPressed = isPressed;
         }
+        LeashHotkey.Tick();
 
         // Every logged-in install keeps its connection, which is what makes it count as online; an idle one costs nothing.
         RelaySocket.Wanted = ClientState.IsLoggedIn && (RelayActivity.Introduced || Configuration.ActivePairings.Any(p => p.PairIdHash is not null) || LookingForPair.WantsConnection);

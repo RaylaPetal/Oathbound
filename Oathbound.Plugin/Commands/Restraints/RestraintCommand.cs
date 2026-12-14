@@ -197,33 +197,54 @@ public sealed class RestraintCommand
         LastFailureReason = null;
         LastFailureCode = RefusalCode.Failed;
         if (FindDeviceByWord(word) is { } device)
-        {
-            if (activeDeviceIds.Contains(device.Id))
-                return ReleaseUnlocked(device.Id);
-            if (!ApplyDevice(device.Id, device))
-                return false;
-            Track(DeviceRecord(device, WornRestraintKind.Device, device.Name, null));
-            return true;
-        }
+            return activeDeviceIds.Contains(device.Id) ? ReleaseUnlocked(device.Id) : WearOwnDevice(device);
 
         if (FindConfiguredModByWord(word) is { } mod)
         {
             var runtimeId = CatalogRuntimeId(mod.CatalogId);
-            if (activeDeviceIds.Contains(runtimeId))
-                return ReleaseUnlocked(runtimeId);
-            if (mod.ItemId is not { } itemId || mod.Rules.Count == 0)
-            {
-                LastFailureReason = "that configured restraint has no item or rules yet";
-                return false;
-            }
-            if (!ApplyCatalog(mod.CatalogId, itemId, mod.Rules, moodleOverride: null))
-                return false;
-            Track(CatalogRecord(mod.CatalogId, itemId, mod.Alias, mod.Rules, null));
-            return true;
+            return activeDeviceIds.Contains(runtimeId) ? ReleaseUnlocked(runtimeId) : WearOwnConfiguredMod(mod);
         }
 
         LastFailureReason = $"no restraint named \"{word}\"";
         return false;
+    }
+
+    /// Puts one of the user's own restraints on, unlocked; never takes one off. Already worn counts as success.
+    public bool WearOwn(OwnRestraintKind kind, string id)
+    {
+        LastFailureReason = null;
+        LastFailureCode = RefusalCode.Failed;
+        switch (kind)
+        {
+            case OwnRestraintKind.Device when config.RestraintMapping.Devices.TryGetValue(id, out var device):
+                return activeDeviceIds.Contains(device.Id) || WearOwnDevice(device);
+            case OwnRestraintKind.ConfiguredMod when config.RestraintMapping.ConfiguredMods.FirstOrDefault(m => m.CatalogId == id) is { } mod:
+                return activeDeviceIds.Contains(CatalogRuntimeId(mod.CatalogId)) || WearOwnConfiguredMod(mod);
+            default:
+                LastFailureReason = "that restraint no longer exists";
+                return false;
+        }
+    }
+
+    private bool WearOwnDevice(RestraintDeviceDefinition device)
+    {
+        if (!ApplyDevice(device.Id, device))
+            return false;
+        Track(DeviceRecord(device, WornRestraintKind.Device, device.Name, null));
+        return true;
+    }
+
+    private bool WearOwnConfiguredMod(ConfiguredModRestraint mod)
+    {
+        if (mod.ItemId is not { } itemId || mod.Rules.Count == 0)
+        {
+            LastFailureReason = "that configured restraint has no item or rules yet";
+            return false;
+        }
+        if (!ApplyCatalog(mod.CatalogId, itemId, mod.Rules, moodleOverride: null))
+            return false;
+        Track(CatalogRecord(mod.CatalogId, itemId, mod.Alias, mod.Rules, null));
+        return true;
     }
 
     /// The Sub's own way to take off a restraint that isn't locked.

@@ -1439,6 +1439,10 @@ public class PluginConfig : IPluginConfiguration
     /// NO_KEY = unbound. The hotkey always triggers panic, safeword or not.
     public VirtualKey PanicHotkey { get; set; } = VirtualKey.NO_KEY;
 
+    /// NO_KEY = unbound. Leashes and unleashes the Sub selected in the header.
+    public VirtualKey LeashHotkey { get; set; } = VirtualKey.NO_KEY;
+    public LeashHotkeyMode LeashHotkeyMode { get; set; } = LeashHotkeyMode.Press;
+
     /// Case-insensitive. Unset means `/obpanic` always triggers - a missing safeword must never block panic.
     public string? PanicSafeword { get; set; }
 
@@ -1738,4 +1742,12 @@ public class PluginConfig : IPluginConfiguration
         foreach (var rule in RestraintMapping.Devices.Values.SelectMany(d => d.Rules).Where(r => CuffSets.IsCuff(r.Kind)))
             rule.Drawn = true;
     }
+}
+
+public enum LeashHotkeyMode
+{
+    /// Each press toggles the leash.
+    Press,
+    /// Leashed only while the key is held.
+    Hold,
 }

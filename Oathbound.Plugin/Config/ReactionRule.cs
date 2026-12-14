@@ -15,6 +15,15 @@ public enum ReactionTriggerKind
     ChatPhrase,
 }
 
+/// Which list of the user's own restraints an id belongs to.
+public enum OwnRestraintKind
+{
+    /// A captured device, by device id.
+    Device,
+    /// A configured mod restraint, by catalog id.
+    ConfiguredMod,
+}
+
 public enum GestureFacing
 {
     /// The player who set the reaction off, or no one when they aren't nearby.
@@ -72,6 +81,14 @@ public class ReactionRule
     public Guid? MoodleId { get; set; }
     public string MoodleLabel { get; set; } = "";
 
+    /// Null = none. Put on unlocked and never taken off by the reaction.
+    public OwnRestraintKind? RestraintKind { get; set; }
+    public string RestraintId { get; set; } = "";
+    /// Shown when the restraint no longer exists.
+    public string RestraintLabel { get; set; } = "";
+
+    public bool HasRestraint => RestraintKind is not null && !string.IsNullOrWhiteSpace(RestraintId);
+
     /// Sent as typed. Empty = none.
     public string ChatMessage { get; set; } = "";
 
@@ -81,7 +98,8 @@ public class ReactionRule
     public const int MinimumChatCooldownSeconds = 10;
 
     public bool HasAnyAction =>
-        Gesture is not null || ItemId is > 0 || !string.IsNullOrWhiteSpace(ModDirectory) || MoodleId is not null || !string.IsNullOrWhiteSpace(ChatMessage);
+        Gesture is not null || ItemId is > 0 || !string.IsNullOrWhiteSpace(ModDirectory) || MoodleId is not null || HasRestraint ||
+        !string.IsNullOrWhiteSpace(ChatMessage);
 
     /// Never below 2 s, and never below 10 s when a chat message is sent.
     public int EffectiveCooldownSeconds =>
