@@ -3,8 +3,8 @@
     "Author": "Rayla Petal",
     "Name": "Oathbound",
     "InternalName": "Oathbound.Plugin",
-    "AssemblyVersion": "0.3.7.0",
-    "TestingAssemblyVersion": "0.3.8.0",
+    "AssemblyVersion": "0.3.8.0",
+    "TestingAssemblyVersion": null,
     "Description": "A consent-based collar control plugin. Commands between paired players travel end-to-end encrypted through the Oathbound Cloudflare relay, never as game chat; the relay also handles pairing and encrypted catalog sync, while gameplay actions stay local to the Sub's client.",
     "Punchline": "Consent-based Owner/Sub control: outfit, title, gesture, and leash.",
     "IconUrl": "https://raw.githubusercontent.com/RaylaPetal/Oathbound/master/Oathbound.Plugin/images/icon.png",
@@ -20,11 +20,11 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0/latest.zip",
-    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.0-testing/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.7.0/latest.zip",
-    "LastUpdate": "1797259029",
+    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.0/latest.zip",
+    "LastUpdate": "1797422515",
     "Changelog": "0.3.8.0 - Restraint reactions and a leash hotkey\n\nNew:\n- Reactions > Put on a restraint: a reaction can now put on one of your own restraints, with its gear and all its restrictions. It goes on unlocked and stays until you take it off or use your safeword; if you're already wearing it, nothing changes. It needs the automation acknowledgement in Settings.\n- Follow / Leash > Leash hotkey: bind a key to leash the Sub selected at the top. In Press mode one press leashes and the next unleashes; in Hold mode they're leashed only while you hold the key. It sends the same leash as the button, with the leash you last chose for them, and ignores the key while you're typing.",
-    "TestingDalamudApiLevel": 15
+    "TestingDalamudApiLevel": null
   }
 ]
