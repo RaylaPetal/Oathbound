@@ -676,6 +676,7 @@ public sealed class Plugin : IDalamudPlugin
             panicHotkeyWasPressed = isPressed;
         }
         LeashHotkey.Tick();
+        statusIconRenderer.Tick();
 
         // Every logged-in install keeps its connection, which is what makes it count as online; an idle one costs nothing.
         RelaySocket.Wanted = ClientState.IsLoggedIn && (RelayActivity.Introduced || Configuration.ActivePairings.Any(p => p.PairIdHash is not null) || LookingForPair.WantsConnection);

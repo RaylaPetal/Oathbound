@@ -49,7 +49,7 @@ public sealed class RecordingPluginLog(IPluginLog inner) : IPluginLog
                 ? template.Render(properties.ToDictionary(p => p.Name, p => p.Value))
                 : messageTemplate;
             if (exception is not null)
-                message += $" ({exception.GetType().Name}: {exception.Message})";
+                message += $" ({exception.GetType().Name}: {exception.Message}{Where(exception)})";
             DiagnosticsLog.Add(level, message);
         }
         catch
@@ -57,4 +57,8 @@ public sealed class RecordingPluginLog(IPluginLog inner) : IPluginLog
             // Never let the diagnostics copy break logging itself.
         }
     }
+
+    /// Only the method that threw (its type and name), never a file path, so the report stays shareable.
+    private static string Where(Exception exception) =>
+        exception.TargetSite is { } method ? $" at {method.DeclaringType?.Name}.{method.Name}" : "";
 }

@@ -172,36 +172,107 @@ public sealed unsafe class StatusIconOverlay : OverlayNode
     }
 }
 
-/// The plugin's one KamiToolKit host: status icons and the blindfold.
+/// The plugin's one KamiToolKit host: status icons and the blindfold, started separately so one failing doesn't take the
+/// other down. A failed start is retried a few times once logged in, instead of staying off for the session.
 public sealed class StatusIconRenderer : IDisposable
 {
-    private readonly OverlayController? controller;
+    private const int MaxAttempts = 3;
+    private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(10);
+
+    private readonly StatusIndicatorState state;
+    private readonly BlindfoldService blindfold;
+    private bool libraryReady;
+    private OverlayController? controller;
+    private bool iconsStarted, blindfoldStarted;
+    private bool iconsFailed, blindfoldFailed;
     private BlindfoldOverlay? blindfoldNode;
+    private int attempts;
+    private DateTime nextAttemptUtc;
+    private bool disposed;
 
     public StatusIconRenderer(StatusIndicatorState state, BlindfoldService blindfold)
     {
+        this.state = state;
+        this.blindfold = blindfold;
+        TryStart();
+    }
+
+    /// False only once the blindfold has failed for good, so a blindfold restored at login isn't refused while a
+    /// retry is still to come.
+    public bool IsAvailable => blindfoldStarted || (!blindfoldFailed && attempts < MaxAttempts);
+
+    /// From the framework tick.
+    public void Tick()
+    {
+        if (disposed || (iconsStarted && blindfoldStarted) || attempts >= MaxAttempts || DateTime.UtcNow < nextAttemptUtc
+            || !Plugin.ClientState.IsLoggedIn)
+            return;
+        TryStart();
+    }
+
+    private void TryStart()
+    {
+        attempts++;
+        nextAttemptUtc = DateTime.UtcNow + RetryDelay;
+        var last = attempts >= MaxAttempts;
         try
         {
-            KamiToolKitLibrary.Initialize(Plugin.PluginInterface, "Oathbound");
-            var iconIds = StatusIconOverlay.ResolveIconIds();
-            controller = new OverlayController();
-            controller.CreateNode(() => new StatusIconOverlay(state, iconIds));
-            controller.CreateNode(() => blindfoldNode = new BlindfoldOverlay(blindfold));
+            if (!libraryReady)
+            {
+                KamiToolKitLibrary.Initialize(Plugin.PluginInterface, "Oathbound");
+                libraryReady = true;
+            }
+            controller ??= new OverlayController();
         }
         catch (Exception ex)
         {
-            // Fails closed: no icons, and a Blindfolded restraint is refused; everything else keeps working.
+            // A half-done start is undone before the next try, so its hooks aren't installed twice.
+            if (!libraryReady)
+                try { KamiToolKitLibrary.Dispose(); } catch { /* best effort */ }
             controller = null;
-            Plugin.Log.Warning(ex, "Status icons: overlay failed to initialize - nameplate icons and blindfolds are off for this session.");
+            Warn(ex, last ? "overlay failed to start - nameplate icons and blindfolds are off for this session" : "overlay failed to start - trying again shortly");
+            iconsFailed = blindfoldFailed = last;
+            return;
+        }
+
+        var host = controller;
+        Plugin.Framework.RunOnFrameworkThread(() =>
+        {
+            if (disposed || host != controller)
+                return;
+            if (!iconsStarted)
+                StartNode(() => new StatusIconOverlay(state, StatusIconOverlay.ResolveIconIds()), "nameplate icons", last,
+                    () => iconsStarted = true, () => iconsFailed = true);
+            if (!blindfoldStarted)
+                StartNode(() => blindfoldNode = new BlindfoldOverlay(blindfold), "blindfolds", last,
+                    () => blindfoldStarted = true, () => blindfoldFailed = true);
+        });
+    }
+
+    private void StartNode(Func<OverlayNode> create, string what, bool last, System.Action started, System.Action failedForGood)
+    {
+        try
+        {
+            controller!.AddNode(create());
+            started();
+        }
+        catch (Exception ex)
+        {
+            Warn(ex, last ? $"{what} failed to start and are off for this session" : $"{what} failed to start - trying again shortly");
+            if (last)
+                failedForGood();
         }
     }
 
-    public bool IsAvailable => controller is not null;
+    // Fails closed: without the blindfold node a Blindfolded restraint is refused; everything else keeps working.
+    private static void Warn(Exception ex, string what) => Plugin.Log.Warning(ex, $"Status icons: {what}.");
 
     public void Dispose()
     {
+        disposed = true;
         blindfoldNode?.ShowNameplates();
         controller?.Dispose();
-        KamiToolKitLibrary.Dispose();
+        if (libraryReady)
+            KamiToolKitLibrary.Dispose();
     }
 }
