@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Dalamud.Game.ClientState.Conditions;
 using ECommons.GameHelpers;
 using Oathbound.Plugin.Commands;
 using Oathbound.Plugin.Config;
@@ -26,15 +25,6 @@ public sealed class AttachedMoodleLedger
     private readonly MoodlesIpc moodles;
     private bool reconciledAfterLoad;
 
-    // Moodles can drop statuses across a load screen. Held ones seen on just before it are put back after; one whose
-    // own timer ran out isn't in the snapshot, so it stays off.
-    private static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(2);
-    private static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(1.5);
-    private HashSet<Guid> activeBeforeLoad = [];
-    private DateTime nextSnapshotAt;
-    private bool wasBetweenAreas;
-    private DateTime? loadedAt;
-
     public AttachedMoodleLedger(PluginConfig config, MoodlesIpc moodles)
     {
         this.config = config;
@@ -48,6 +38,11 @@ public sealed class AttachedMoodleLedger
     public static string LockSource(Guid statusId) => LockPrefix + statusId;
 
     public bool IsHeld(Guid statusId) => Holds.ContainsValue(statusId);
+
+    public IEnumerable<Guid> HeldIds => Holds.Values.Distinct();
+
+    /// Raised after Moodles' whole status list was cleared (clear word, Owner's clear, panic).
+    public event Action? StatusesCleared;
 
     public bool HoldsSource(string source) => Holds.ContainsKey(source);
 
@@ -73,7 +68,7 @@ public sealed class AttachedMoodleLedger
     public bool Reassert(string source) => Holds.TryGetValue(source, out var statusId) && ApplyHeld(statusId);
 
     /// Built-ins aren't in the Sub's library, so they go on from their data.
-    private bool ApplyHeld(Guid statusId) =>
+    public bool ApplyHeld(Guid statusId) =>
         BuiltinMoodles.IsBuiltin(statusId) ? moodles.ApplyBuiltin(statusId) : moodles.ApplyStatus(statusId);
 
     /// Releases every source holding one of Oathbound's own moodles.
@@ -111,6 +106,7 @@ public sealed class AttachedMoodleLedger
 
         if (!moodles.ClearStatus())
             return false;
+        StatusesCleared?.Invoke();
 
         foreach (var statusId in Holds.Values.Distinct().ToList())
             ApplyHeld(statusId);
@@ -126,6 +122,7 @@ public sealed class AttachedMoodleLedger
 
         if (!moodles.ClearStatus())
             return false;
+        StatusesCleared?.Invoke();
 
         if (Holds.TryGetValue(CollarSource, out var collarStatus))
             ApplyHeld(collarStatus);
@@ -137,55 +134,19 @@ public sealed class AttachedMoodleLedger
         Holds.Clear();
         config.Save();
         moodles.ClearStatus();
+        StatusesCleared?.Invoke();
     }
 
     /// Restraint and leash holds don't survive a reload, so their moodles are removed once the player exists.
     public void OnFrameworkUpdate()
     {
-        if (Player.Object is null)
+        if (reconciledAfterLoad || Player.Object is null)
             return;
 
-        if (!reconciledAfterLoad)
-        {
-            reconciledAfterLoad = true;
-            ReleaseAllWithPrefix(RestraintPrefix);
-            Release(FollowSource);
-            RemoveUnheldBuiltins();
-        }
-
-        ReassertAfterLoadScreen();
-    }
-
-    private void ReassertAfterLoadScreen()
-    {
-        var now = DateTime.UtcNow;
-        if (Plugin.Condition[ConditionFlag.BetweenAreas] || Plugin.Condition[ConditionFlag.BetweenAreas51])
-        {
-            wasBetweenAreas = true;
-            loadedAt = null;
-            return;
-        }
-        if (wasBetweenAreas)
-        {
-            loadedAt ??= now;
-            if (now - loadedAt.Value < SettleDelay)
-                return;
-            wasBetweenAreas = false;
-            loadedAt = null;
-            if (Holds.Count > 0 && moodles.GetActiveStatusIds() is { } active)
-            {
-                foreach (var statusId in Holds.Values.Distinct().Where(id => activeBeforeLoad.Contains(id) && !active.Contains(id)).ToList())
-                {
-                    Plugin.Log.Debug($"Held moodle {statusId} was dropped by a load screen - putting it back.");
-                    ApplyHeld(statusId);
-                }
-            }
-            nextSnapshotAt = now;
-        }
-        if (now < nextSnapshotAt)
-            return;
-        nextSnapshotAt = now + SnapshotInterval;
-        activeBeforeLoad = Holds.Count == 0 ? [] : moodles.GetActiveStatusIds() ?? activeBeforeLoad;
+        reconciledAfterLoad = true;
+        ReleaseAllWithPrefix(RestraintPrefix);
+        Release(FollowSource);
+        RemoveUnheldBuiltins();
     }
 
     /// Built-ins left from an earlier session, such as after a crash. Never touches any other moodle.

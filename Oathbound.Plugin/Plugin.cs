@@ -718,7 +718,7 @@ public sealed class Plugin : IDalamudPlugin
         FollowCommand.OnFrameworkUpdate();
         WalkOnlyService.OnFrameworkUpdate();
         ActionBlockService.OnFrameworkUpdate();
-        MoodlesCommand.Ledger.OnFrameworkUpdate();
+        MoodlesCommand.OnFrameworkUpdate();
         CollarCommand.OnFrameworkUpdate();
         Achievements.OnFrameworkUpdate();
         TeleportCommand.OnFrameworkUpdate();

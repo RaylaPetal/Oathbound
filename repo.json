@@ -24,7 +24,7 @@
     "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.2/latest.zip",
     "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.2/latest.zip",
     "LastUpdate": "1798046772",
-    "Changelog": "0.3.8.2 - Moodles that stay and more than one reaction\n\nFixed:\n- Moodles your Owner put on you, and the ones your outfit, restraints or cage add, no longer disappear when you teleport or enter a house. Oathbound now puts them back after each loading screen. A moodle whose own timer ran out stays off.\n- Making a new reaction no longer replaces the one you already had. You can have as many reactions as you like again. Reactions already lost this way have to be made again.\n- Your Owner can now always take off restraints your reactions put on you: Unlock restraints always shows in their Sub Control window, and it works even when you have Restraints turned off.",
+    "Changelog": "0.3.8.3 - Moodles that stay through teleports\n\nFixed:\n- Moodles your Owner wrote for you in the Moodles tab no longer disappear when you teleport or enter a house. Oathbound puts them back after the loading screen with the time they had left.\n- Every moodle Oathbound put on you is now watched for a little longer after each loading screen, so one Moodles drops a few seconds late still comes back.",
     "TestingDalamudApiLevel": null
   }
 ]

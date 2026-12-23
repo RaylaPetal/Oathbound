@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Dalamud.Game.ClientState.Conditions;
+using ECommons.GameHelpers;
 using Oathbound.Plugin.Config;
 using Oathbound.Plugin.Ipc;
 using Oathbound.Plugin.Safety;
@@ -28,7 +30,114 @@ public sealed class MoodlesCommand
         this.moodles = moodles;
         this.catalogStore = catalogStore;
         Ledger = ledger;
+        ledger.StatusesCleared += appliedCustoms.Clear;
     }
+
+    // Moodles can drop statuses across a load screen, some time after it ends. Those Oathbound put on that were on just
+    // before it are put back while it settles; one whose own timer ran out isn't in the snapshot, so it stays off.
+    private static readonly TimeSpan SnapshotInterval = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(1.5);
+    private static readonly TimeSpan WatchAfterLoad = TimeSpan.FromSeconds(20);
+    private static readonly TimeSpan WatchCheckInterval = TimeSpan.FromSeconds(1);
+
+    private sealed record AppliedCustom(CustomMoodle Moodle, string Applier, DateTime? EndsAtUtc);
+
+    /// Unlocked moodles the Owner wrote; locked ones are put back by ReassertLocks.
+    private readonly Dictionary<Guid, AppliedCustom> appliedCustoms = [];
+    private HashSet<Guid> activeBeforeLoad = [];
+    private DateTime nextSnapshotAt;
+    private bool betweenAreas;
+    private DateTime? watchUntil;
+    private DateTime nextWatchCheck;
+
+    public void OnFrameworkUpdate()
+    {
+        Ledger.OnFrameworkUpdate();
+        if (Player.Object is null)
+            return;
+
+        var now = DateTime.UtcNow;
+        if (Plugin.Condition[ConditionFlag.BetweenAreas] || Plugin.Condition[ConditionFlag.BetweenAreas51])
+        {
+            betweenAreas = true;
+            watchUntil = null;
+            return;
+        }
+        if (betweenAreas)
+        {
+            betweenAreas = false;
+            watchUntil = now + WatchAfterLoad;
+            nextWatchCheck = now + SettleDelay;
+        }
+        if (watchUntil is { } until)
+        {
+            // The pre-load snapshot is kept until the watch ends, so a late drop is still caught.
+            if (now < until)
+            {
+                if (now >= nextWatchCheck)
+                {
+                    nextWatchCheck = now + WatchCheckInterval;
+                    PutBackDropped(now);
+                }
+                return;
+            }
+            watchUntil = null;
+            nextSnapshotAt = now;
+        }
+        if (now < nextSnapshotAt)
+            return;
+        nextSnapshotAt = now + SnapshotInterval;
+        TakeSnapshot(now);
+    }
+
+    private void TakeSnapshot(DateTime now)
+    {
+        foreach (var id in appliedCustoms.Where(c => c.Value.EndsAtUtc <= now).Select(c => c.Key).ToList())
+            appliedCustoms.Remove(id);
+        var tracked = Ledger.HeldIds.Concat(appliedCustoms.Keys).ToHashSet();
+        if (tracked.Count == 0)
+        {
+            activeBeforeLoad = [];
+            return;
+        }
+        if (moodles.GetActiveStatusIds() is not { } active)
+            return;
+        // Taken off outside a load screen (by the Sub, or Moodles' own timer): no longer ours to put back.
+        foreach (var id in appliedCustoms.Keys.Where(id => !active.Contains(id)).ToList())
+            appliedCustoms.Remove(id);
+        tracked.IntersectWith(active);
+        activeBeforeLoad = tracked;
+    }
+
+    private void PutBackDropped(DateTime now)
+    {
+        if (activeBeforeLoad.Count == 0 || moodles.GetActiveStatusIds() is not { } active)
+            return;
+        foreach (var id in activeBeforeLoad.Where(id => !active.Contains(id)).ToList())
+        {
+            if (Ledger.IsHeld(id))
+            {
+                Plugin.Log.Debug($"Held moodle {id} was dropped by a load screen - putting it back.");
+                Ledger.ApplyHeld(id);
+            }
+            else if (appliedCustoms.TryGetValue(id, out var custom))
+            {
+                var remaining = custom.EndsAtUtc is { } end ? (int)Math.Ceiling((end - now).TotalSeconds) : 0;
+                if (custom.EndsAtUtc is not null && remaining <= 0)
+                {
+                    appliedCustoms.Remove(id);
+                    continue;
+                }
+                Plugin.Log.Debug($"Custom moodle {id} was dropped by a load screen - putting it back.");
+                moodles.ApplyData(WithSeconds(custom.Moodle, remaining), custom.Applier);
+            }
+        }
+    }
+
+    private static CustomMoodle WithSeconds(CustomMoodle moodle, int seconds) => new()
+    {
+        Id = moodle.Id, IconId = moodle.IconId, Kind = moodle.Kind, Seconds = seconds, Title = moodle.Title, Description = moodle.Description,
+    };
 
     /// Individual statuses, not presets, so the Owner can command a single status.
     public void Rescan()
@@ -100,14 +209,22 @@ public sealed class MoodlesCommand
         if (moodles.ApplyData(moodle, applier) is { } problem)
             return LocalTestResult.Fail(problem);
         if (locked)
+        {
+            appliedCustoms.Remove(moodle.Id);
             UpsertLock(new MoodleLock { StatusId = moodle.Id, Name = MoodlesTextFormat.StripMarkup(moodle.Title), Custom = moodle, Applier = applier, ByPairingId = byPairingId, ExpiresAtUtc = expiresAtUtc });
+        }
         else
+        {
+            appliedCustoms[moodle.Id] = new AppliedCustom(moodle, applier, moodle.Seconds > 0 ? DateTime.UtcNow.AddSeconds(moodle.Seconds) : null);
+            activeBeforeLoad.Add(moodle.Id);
             DropLock(moodle.Id);
+        }
         return LocalTestResult.Ok($"Custom moodle \"{MoodlesTextFormat.StripMarkup(moodle.Title)}\" applied.");
     }
 
     public bool RemoveCustom(Guid id)
     {
+        appliedCustoms.Remove(id);
         DropLock(id);
         return moodles.RemoveStatus(id);
     }
