@@ -441,8 +441,9 @@ public sealed class ChatCommandListener : IDisposable
                     ? HandleForceMoodle(LockTimerOption.StripSeconds(rest, out var moodleSeconds), moodleSeconds, sourcePairing)
                     : LocalTestResult.Fail("Moodles permission is not enabled.", "tried to change your moodles - Moodles is turned off", code: RefusalCode.Permission);
             case "restraint":
-                // `lockfor:` comes off first, then the trailing `moodle:`.
-                return permissions.Restraints && config.TosAcknowledged
+                // `lockfor:` comes off first, then the trailing `moodle:`. Unlock only ever removes, and the Sub's own
+                // reactions can put restraints on without this permission, so it skips both checks.
+                return permissions.Restraints && config.TosAcknowledged || IsRestraintUnlock(rest)
                     ? HandleForceRestraint(MoodleOption.Strip(LockTimerOption.Strip(rest, out var restraintLock), out var restraintMoodle), restraintMoodle, restraintLock)
                     : LocalTestResult.Fail("Restraints permission or the automation-risk acknowledgement is not enabled.", "tried to restrain you - Restraints or the automation acknowledgement is off", code: RefusalCode.Permission);
             case "toy":
@@ -776,6 +777,14 @@ public sealed class ChatCommandListener : IDisposable
     }
 
     /// A refused apply never uses the redraw request, so it's cleared here rather than left for the next apply.
+    /// Checked on the text HandleForceRestraint sees, so the bypass can never reach one of its apply forms.
+    private static bool IsRestraintUnlock(string rest)
+    {
+        var stripped = MoodleOption.Strip(LockTimerOption.Strip(rest, out _), out _);
+        return stripped.Equals("unlock", StringComparison.OrdinalIgnoreCase)
+            || stripped.StartsWith("unlock ", StringComparison.OrdinalIgnoreCase);
+    }
+
     private LocalTestResult HandleForceRestraint(string rest, string? moodleOverride, RestraintLock restraintLock)
     {
         restraints.PendingRedraw = RestraintCommand.HasRedrawToken(rest);

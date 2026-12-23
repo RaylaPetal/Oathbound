@@ -119,7 +119,10 @@ public sealed partial class ModuleWindow
         }
         if (item.Key == NewReactionKey)
         {
-            reactionDraft ??= new ReactionRule();
+            // On the "+ New" click frame the old selection's detail still draws and reloads its copy as the draft;
+            // never let that copy stand in for the new reaction, or Add overwrites the saved one.
+            if (reactionDraft is null || config.Reactions.Any(r => r.Id == reactionDraft.Id))
+                reactionDraft = new ReactionRule();
             DrawReactionEditor(reactionDraft);
             return;
         }

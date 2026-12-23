@@ -9,12 +9,13 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.8.1", "2026-12-17", "Blindfolds that come back",
+        new("0.3.8.2", "2026-12-23", "Moodles that stay and more than one reaction",
         [
             new("Fixed",
             [
-                "Status icons and blindfolds no longer stay off for the whole session when they fail to start (which could happen when the plugin updated or reloaded while you were logged in). They now try again a few times, and if one of the two fails, the other still works. Before, a Blindfolded restraint was refused for the rest of the session.",
-                "Diagnostic reports now say where an error happened, so problems are easier to track down.",
+                "Moodles your Owner put on you, and the ones your outfit, restraints or cage add, no longer disappear when you teleport or enter a house. Oathbound now puts them back after each loading screen. A moodle whose own timer ran out stays off.",
+                "Making a new reaction no longer replaces the one you already had. You can have as many reactions as you like again. Reactions already lost this way have to be made again.",
+                "Your Owner can now always take off restraints your reactions put on you: Unlock restraints always shows in their Sub Control window, and it works even when you have Restraints turned off.",
             ]),
         ]);
 }

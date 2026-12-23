@@ -116,7 +116,9 @@ public sealed class SubControlWindow : Window, IDisposable
     private (List<QuickCommand> Releases, List<QuickCommand> Others) SplitReleases(List<QuickCommand> commands)
     {
         var releases = commands.Where(c => Releases.ContainsKey(c.Command)).ToList();
-        var active = releases.Where(c => estimate is { } e && Releases[c.Command](e)).ToList();
+        // Unlock restraints always shows: the Sub's own reactions put on restraints the estimate never hears about.
+        var active = releases.Where(c => c.Command.Equals("restraint unlock", StringComparison.OrdinalIgnoreCase)
+            || estimate is { } e && Releases[c.Command](e)).ToList();
         return (active, commands.Except(releases).ToList());
     }
 
