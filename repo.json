@@ -3,7 +3,7 @@
     "Author": "Rayla Petal",
     "Name": "Oathbound",
     "InternalName": "Oathbound.Plugin",
-    "AssemblyVersion": "0.3.8.3",
+    "AssemblyVersion": "0.3.9.0",
     "TestingAssemblyVersion": null,
     "Description": "A consent-based collar control plugin. Commands between paired players travel end-to-end encrypted through the Oathbound Cloudflare relay, never as game chat; the relay also handles pairing and encrypted catalog sync, while gameplay actions stay local to the Sub's client.",
     "Punchline": "Consent-based Owner/Sub control: outfit, title, gesture, and leash.",
@@ -20,10 +20,10 @@
     ],
     "IsHide": false,
     "IsTestingExclusive": false,
-    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.3/latest.zip",
-    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.3/latest.zip",
-    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.8.3/latest.zip",
-    "LastUpdate": "1798048834",
+    "DownloadLinkInstall": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.9.0/latest.zip",
+    "DownloadLinkTesting": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.9.0/latest.zip",
+    "DownloadLinkUpdate": "https://github.com/RaylaPetal/Oathbound/releases/download/v0.3.9.0/latest.zip",
+    "LastUpdate": "1798644871",
     "Changelog": "0.3.9.0 - A hand on the leash\n\nNew:\n- The Owner's hand now closes around the leash's handle, and the handle hangs from the fist instead of under an open hand.\n- When you leash or unleash a Sub you're standing next to, your free hand reaches to where the leash attaches and carries its end there, or away.\n- A Sub on a taut collar or nipple-chain leash leans a little toward their Owner.\n- Each of the three has its own switch under Leash line > Poses in the Follow / Leash module. They only change how the two of you are drawn on your own screens: nothing is sent, and nobody is moved or turned.\n\nChanged:\n- Chain links are smaller.\n- 3D leash (experimental): it now has a leather strap, a ring and a clip at the Sub's end, rounder links, and metal shaded like the game's own.",
     "TestingDalamudApiLevel": null
   }
