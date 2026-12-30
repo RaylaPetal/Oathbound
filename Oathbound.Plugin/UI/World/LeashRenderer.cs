@@ -35,10 +35,10 @@ public sealed class LeashRenderer : IDisposable
     private const float MinPointClearance = 0.05f;
 
     // Chain style, in yalms. Neighbouring links overlap like real ones.
-    private const float LinkLength = 0.075f;
-    private const float LinkWidth = 0.042f;
-    private const float LinkPitch = 0.056f;
-    private const int MaxLinks = 96;
+    private const float LinkLength = 0.05f;
+    private const float LinkWidth = 0.028f;
+    private const float LinkPitch = 0.037f;
+    private const int MaxLinks = 144;
     private const int LinkPoints = 10;
     private const float HandleHeight = 0.17f;
     private const float HandleWidth = 0.09f;
@@ -46,11 +46,26 @@ public sealed class LeashRenderer : IDisposable
     private const int LinkPointsReduced = 6;
     private const int HandlePointsReduced = 8;
     /// The wire a link is forged from.
-    private const float WireRadius = 0.009f;
+    private const float WireRadius = 0.006f;
     private const int TubeSides = 4;
     private const int TubeSidesReduced = 3;
     /// The handle loop's strap.
     private const float HandleStrap = 0.012f;
+    /// How much of the loop's top is inside a closed hand.
+    private const float HandleInFist = 0.03f;
+    /// The hand is closed by the time this much of the leash has drawn out.
+    private const float FistExtent = 0.35f;
+    /// A reach is only tried this early in a draw-out, and only this close, in arm lengths from the left shoulder.
+    private const float ReachStartProgress = 0.25f;
+    private const float ReachRange = 1.25f;
+    /// Shares of the draw-out: the hand going out with the leash's end, then clipping it on; the rest is its way back.
+    private const float ReachOut = 0.5f;
+    private const float ReachClip = 0.15f;
+    /// Share of the withdraw the empty hand takes to get to the anchor; the rest is its way back with the end.
+    private const float ReachOffOut = 0.4f;
+    /// The Sub starts leaning when this far along the leash's length, fully at its end.
+    private const float LeanFrom = 0.92f;
+    private const float LeanEaseSeconds = 0.5f;
     /// The Line style's round rope, and the hitching-post rope.
     private const float RopeRadius = 0.015f;
     private const int RopeSides = 6;
@@ -141,6 +156,12 @@ public sealed class LeashRenderer : IDisposable
         public ICharacter? Owner;
         /// Changing it never touches Progress, so a new type doesn't replay the draw-out.
         public LeashLook Look = LeashLook.Default;
+        /// The Owner's reach to clip the leash on: decided once per entry, so only a leash really turning on has one.
+        public bool OnDecided;
+        public bool OffDecided;
+        public bool Reaching;
+        /// Linear 0..1; eased when used.
+        public float Lean;
     }
 
     /// Where the leash leaves the Sub, and how much of the curve near it skips body clearance.
@@ -179,6 +200,9 @@ public sealed class LeashRenderer : IDisposable
 
     /// The experimental 3D leash, which takes over drawing the rope of the leashes it shows.
     public LeashModel? Model { get; set; }
+
+    /// Closes the hand of each Owner whose leash is drawn.
+    public LeashPoser? Hands { get; set; }
 
     private readonly PluginConfig config;
     private uint lineColor;
@@ -222,6 +246,7 @@ public sealed class LeashRenderer : IDisposable
         try
         {
             // No local player while loading, so no leash would read as on; treat it as a gap instead.
+            Hands?.BeginFrame();
             if (Plugin.ObjectTable.LocalPlayer is null) return;
             Update();
             Model?.BeginFrame();
@@ -271,6 +296,7 @@ public sealed class LeashRenderer : IDisposable
         finally
         {
             Model?.EndFrame();
+            Hands?.EndFrame();
         }
     }
 
@@ -383,13 +409,67 @@ public sealed class LeashRenderer : IDisposable
     /// Ease-out cubic: the line slows as it reaches the collar.
     private static float Ease(float p) => 1f - MathF.Pow(1f - p, 3f);
 
+    /// The Owner's left hand carries the leash's end: out to the anchor when a leash goes on, back from it when it
+    /// comes off, if the anchor is within reach. Returns how far the arm is out; `carry` is how much of the way the
+    /// leash's end is from the anchor to that hand. Null when no reach is playing and the line draws out by itself.
+    private float? StepReach(Entry entry, BoneLocator.Pose ownerPose, Vector3 anchor, out float carry)
+    {
+        carry = 0f;
+        var within = ownerPose.TryGetWorld(BoneLocator.LeftUpperArm, out var shoulder) &&
+            ownerPose.TryGetWorld(BoneLocator.LeftArm.Forearm, out var elbow) && ownerPose.TryGetWorld(BoneLocator.LeftArm.Hand, out var wrist) &&
+            Vector3.Distance(shoulder, anchor) <= (Vector3.Distance(shoulder, elbow) + Vector3.Distance(elbow, wrist)) * ReachRange;
+        if (entry.Active)
+        {
+            entry.OffDecided = false;
+            if (!entry.OnDecided && (within || entry.Progress >= ReachStartProgress))
+            {
+                entry.OnDecided = true;
+                entry.Reaching = within && entry.Progress < ReachStartProgress;
+            }
+            else if (entry.Progress >= 1f) entry.Reaching = false;
+        }
+        else if (!entry.OffDecided)
+        {
+            entry.OffDecided = true;
+            entry.Reaching = within;
+        }
+        if (!within) entry.Reaching = false;
+        if (!entry.Reaching) return null;
+
+        var p = entry.Progress;
+        if (entry.Active)
+        {
+            // Out with the end in hand, a moment to clip it on, then back empty.
+            if (p < ReachOut) { carry = 1f; return SmoothStep(p / ReachOut); }
+            if (p < ReachOut + ReachClip) { carry = 1f - (p - ReachOut) / ReachClip; return 1f; }
+            return SmoothStep((1f - p) / (1f - ReachOut - ReachClip));
+        }
+        // Coming off, progress runs down from 1: out empty, then back with the end in hand.
+        if (p > 1f - ReachOffOut) return SmoothStep((1f - p) / ReachOffOut);
+        carry = 1f;
+        return SmoothStep(p / (1f - ReachOffOut));
+    }
+
+    /// `taut` is how far apart the two are, as a share of the leash's length.
+    private float StepLean(Entry entry, float taut)
+    {
+        entry.Lean = Toward(entry.Lean, SmoothStep((taut - LeanFrom) / (1f - LeanFrom)), frameDt / LeanEaseSeconds);
+        return SmoothStep(entry.Lean);
+    }
+
+    private static float Toward(float value, float target, float step) =>
+        value < target ? MathF.Min(value + step, target) : MathF.Max(value - step, target);
+
+    private static float Flat(Vector3 a, Vector3 b) => MathF.Sqrt((a.X - b.X) * (a.X - b.X) + (a.Z - b.Z) * (a.Z - b.Z));
+
+    private static float SmoothStep(float t)
+    {
+        t = Math.Clamp(t, 0f, 1f);
+        return t * t * (3f - 2f * t);
+    }
+
     private void DrawPair(Guid id, Entry entry, ICharacter sub, ICharacter owner, float length, float extent)
     {
-        if (extent < MinVisibleExtent)
-        {
-            Report("drawing out");
-            return;
-        }
         if (!BoneLocator.TryGetPose(sub, out var subPose) || !subPose.TryGetWorld(BoneLocator.Neck, out var neck) ||
             !BoneLocator.TryGetPose(owner, out var ownerPose) || !ownerPose.TryGetWorld(BoneLocator.RightHand, out var hand))
         {
@@ -409,16 +489,6 @@ public sealed class LeashRenderer : IDisposable
         if (subTorso > 0f && toHand.LengthSquared() > 1e-6f)
             neck += Vector3.Normalize(toHand) * (subTorso * NeckRadius);
 
-        var camera = WorldStrokeRenderer.CameraPosition();
-        var detail = camera is { } eye ? UpdateDetail(entry.Rope, neck, hand, eye) : LeashDetail.Line;
-        var model = Model is { Wanted: true } wanted ? wanted : null;
-        var chain = config.LeashStyle == LeashStyle.Chain && detail != LeashDetail.Line;
-        // The chain hangs from the bottom of the handle loop the Owner holds, which swings from the hand. The 3D chain
-        // keeps its handle at every distance.
-        var grip = chain || (model is not null && config.LeashStyle == LeashStyle.Chain)
-            ? entry.Handle.Step(hand, HandleHeight, frameDt)
-            : hand;
-
         var groundY = MathF.Min(sub.Position.Y, owner.Position.Y);
         var type = entry.Look.Type;
         var torso = subTorso > 0f ? subTorso : RestraintRenderer.TorsoOf(subPose);
@@ -434,9 +504,56 @@ public sealed class LeashRenderer : IDisposable
             Plugin.Log.Warning($"Leash line: couldn't find the bones for the {LeashPalette.TypeWord(type)} leash - drawing it from the neck.");
         var start = anchor?.Point ?? neck;
 
+        // With a reach, the whole leash is there from the start and its end travels in the Owner's left hand instead of
+        // the line drawing out by itself. The hand is where the reach last put it, not where the animation has it.
+        var poser = Plugin.ClientState.IsGPosing ? null : Hands;
+        var carry = 0f;
+        var reaching = poser is { ReachWanted: true } ? StepReach(entry, ownerPose, start, out carry) : null;
+        if (poser is not { ReachWanted: true }) entry.Reaching = false;
+        var reach = reaching ?? 0f;
+        if (reaching is not null) extent = 1f;
+        var ropeStart = start;
+        if (carry > 0f && (poser!.TryGetReachedHand(owner, out var carrier) || ownerPose.TryGetWorld(BoneLocator.LeftArm.Hand, out carrier)))
+            ropeStart = Vector3.Lerp(start, carrier, carry);
+        // On the Sub: the fitting shows and the body gives to the pull only once the leash is clipped on.
+        var attached = reaching is not null ? carry <= 0.01f : extent >= 0.98f;
+        if (extent < MinVisibleExtent)
+        {
+            Report("drawing out");
+            return;
+        }
+
+        var camera = WorldStrokeRenderer.CameraPosition();
+        var detail = camera is { } eye ? UpdateDetail(entry.Rope, neck, hand, eye) : LeashDetail.Line;
+        var model = Model is { Wanted: true } wanted ? wanted : null;
+        var chain = config.LeashStyle == LeashStyle.Chain && detail != LeashDetail.Line;
+        // Closed on the leash, the hand holds it in the palm; otherwise it hangs from the wrist as the hand is posed.
+        var fist = 0f;
+        var held = default(HandFrame);
+        if (poser is { FistWanted: true } && HandRig.TryFrame(ownerPose, poser.Tuning, out held))
+            fist = SmoothStep(extent / FistExtent);
+        var holdAt = Vector3.Lerp(hand, held.Palm, fist);
+
+        // The chain hangs from the bottom of the handle loop the Owner holds. The 3D chain keeps its handle at every
+        // distance. The loop always hangs and swings under its own weight: a closed hand grips its top, so only where
+        // it hangs from changes.
+        var grip = holdAt;
+        var handleTop = holdAt;
+        if (chain || (model is not null && config.LeashStyle == LeashStyle.Chain))
+        {
+            var down = entry.Handle.Step(holdAt, HandleHeight, frameDt) - holdAt;
+            down = down.LengthSquared() > 1e-8f ? Vector3.Normalize(down) : -Vector3.UnitY;
+            grip = holdAt + down * (HandleHeight - HandleInFist * fist);
+            handleTop = grip - down * HandleHeight;
+        }
+
+        // A pull at the neck or chest tips the body forward; one from behind or at the wrists doesn't.
+        var leaning = poser is { LeanWanted: true } && type is LeashType.Chain or LeashType.Nipples && attached && entry.Active;
+        var lean = poser is null ? entry.Lean = 0f : StepLean(entry, leaning ? Flat(sub.Position, owner.Position) / MathF.Max(length, 0.1f) : 0f);
+
         var free = anchor?.FreePoints ?? 1;
-        if (!StepRope(entry.Rope, start, grip, length, groundY, free))
-            SimpleCurve(start, grip, length, groundY, free);
+        if (!StepRope(entry.Rope, ropeStart, grip, length, groundY, free))
+            SimpleCurve(ropeStart, grip, length, groundY, free);
         var count = VisibleFromHand(extent);
 
         // Null in cutscenes or while the screen is faded.
@@ -451,20 +568,22 @@ public sealed class LeashRenderer : IDisposable
             if (model is not null && camera is { } eyeAt && count >= 2)
             {
                 model.Publish(new LeashModelSnapshot(id, sub, owner, visible.AsSpan(0, count).ToArray(), neckBone, hand,
-                    config.LeashStyle, entry.Look, Vector3.Distance(eyeAt, (start + hand) / 2f), Environment.TickCount64));
+                    handleTop, config.LeashStyle, entry.Look, Vector3.Distance(eyeAt, (start + hand) / 2f), Environment.TickCount64));
                 asModel = model.IsShown(id);
             }
+            if (fist > 0f || reach > 0f) poser!.PublishOwner(owner, fist, reach, start);
+            if (lean > 0f) poser!.PublishSub(sub, lean * poser.Body.MaxLean, grip - start);
             if (!asModel)
             {
                 if (camera is not null && !entry.Rope.Failed && entry.Rope.Detail <= LeashDetail.Reduced)
                     DrawShadow(batch, entry.Rope.Ground, count, chain ? LinkWidth : RopeRadius * 2f);
                 if (chain)
-                    DrawChain(batch, count, hand, grip, start, camera!.Value, detail, entry.Look);
+                    DrawChain(batch, count, handleTop, grip, start, camera!.Value, detail, entry.Look);
                 else
                     DrawRope(batch, count, (start + hand) / 2f, camera, detail, entry.Look.MetalColor);
             }
             // The fitting is put on once the leash has reached it, and taken off as it withdraws.
-            if (anchor is not null && extent >= 0.98f)
+            if (anchor is not null && attached)
                 DrawFitting(batch, type, sub, subPose, torso, forward);
 #if DEBUG
             var finite = true;
@@ -477,6 +596,13 @@ public sealed class LeashRenderer : IDisposable
 #if DEBUG
             if (DebugShowBones)
             {
+                // The grip point in the palm, and the way the strap leaves the fist.
+                if (fist > 0f)
+                {
+                    shadowSegment[0] = held.Palm;
+                    shadowSegment[1] = held.Palm + held.Out * 0.06f;
+                    batch.Stroke(shadowSegment, 0xFF00FFFF, 3f);
+                }
                 DrawBoneDebug(batch, subPose, torso, forward);
                 DrawGroundDebug(batch, entry.Rope.Ground, start, grip);
             }

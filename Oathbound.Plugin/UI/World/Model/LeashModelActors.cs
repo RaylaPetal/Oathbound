@@ -16,9 +16,10 @@ using Character = FFXIVClientStructs.FFXIV.Client.Game.Character.Character;
 namespace Oathbound.Plugin.UI;
 
 /// One leash as the overlay last laid it out. `Points` run from the leading end to the grip; `NeckAt` and `HandAt`
-/// are the bones the ends were read from, so posing can follow them if they've moved since.
+/// are the bones the ends were read from, so posing can follow them if they've moved since. `HandleTop` is the top of
+/// the handle loop, whose bottom is the grip.
 public sealed record LeashModelSnapshot(Guid PairingId, ICharacter Sub, ICharacter Owner, Vector3[] Points,
-    Vector3 NeckAt, Vector3 HandAt, LeashStyle Style, LeashLook Look, float CameraDistance, long At);
+    Vector3 NeckAt, Vector3 HandAt, Vector3 HandleTop, LeashStyle Style, LeashLook Look, float CameraDistance, long At);
 
 /// The client-only objects that show the 3D leashes. Everything here except `Pose` runs on the framework thread.
 public sealed unsafe class LeashModelActors : IDisposable
@@ -287,7 +288,7 @@ public sealed unsafe class LeashModelActors : IDisposable
             var handMoved = BoneLocator.TryGetWorld(snapshot.Owner, BoneLocator.RightHand, out var hand) ? hand - snapshot.HandAt : Vector3.Zero;
             for (var i = 0; i < count; i++)
                 points[i] = snapshot.Points[i] + Vector3.Lerp(neckMoved, handMoved, count > 1 ? i / (count - 1f) : 1f);
-            LeashModelPose.Desired(points.AsSpan(0, count), snapshot.HandAt + handMoved, desired);
+            LeashModelPose.Desired(points.AsSpan(0, count), snapshot.HandleTop + handMoved, desired);
 
             var transform = characterBase->Skeleton->Transform;
             var root = new BonePose(new Vector3(transform.Position.X, transform.Position.Y, transform.Position.Z),

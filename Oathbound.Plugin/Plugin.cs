@@ -158,8 +158,11 @@ public sealed class Plugin : IDalamudPlugin
     public StatusIndicatorState StatusIndicators { get; }
     private readonly WorldStrokeRenderer worldStrokes;
     private readonly LeashRenderer leashRenderer;
+    private readonly RenderPoseHook renderPoseHook = new();
     private readonly LeashModel leashModel;
     internal LeashModel LeashModel => leashModel;
+    private readonly LeashPoser leashHands;
+    internal LeashPoser LeashPoser => leashHands;
 #if DEBUG
     internal LeashRenderer DebugLeashRenderer => leashRenderer;
     internal WorldStrokeRenderer DebugWorldStrokes => worldStrokes;
@@ -298,8 +301,9 @@ public sealed class Plugin : IDalamudPlugin
         sharedStatusReader = new SharedStatusReader(SimpleHeelsIpc);
         StatusIndicators.Shared = sharedStatusReader;
         worldStrokes = new WorldStrokeRenderer(Configuration);
-        leashModel = new LeashModel(Configuration, PenumbraIpc, FollowCommand);
-        leashRenderer = new LeashRenderer(Configuration, StatusIndicators, FollowCommand, worldStrokes) { Posts = TiedPosts, Model = leashModel };
+        leashModel = new LeashModel(Configuration, PenumbraIpc, FollowCommand, renderPoseHook);
+        leashHands = new LeashPoser(Configuration, renderPoseHook);
+        leashRenderer = new LeashRenderer(Configuration, StatusIndicators, FollowCommand, worldStrokes) { Posts = TiedPosts, Model = leashModel, Hands = leashHands };
         restraintRenderer = new RestraintRenderer(Configuration, StatusIndicators, worldStrokes);
         cageRenderer = new CageRenderer(this, worldStrokes);
         statusIconRenderer = new StatusIconRenderer(StatusIndicators, BlindfoldService);
@@ -451,6 +455,7 @@ public sealed class Plugin : IDalamudPlugin
 
         Framework.Update += OnFrameworkUpdate;
         Framework.Update += leashModel.Update;
+        Framework.Update += leashHands.Update;
         ClientState.Login += OnLogin;
         ClientState.Logout += OnLogout;
 
@@ -526,6 +531,7 @@ public sealed class Plugin : IDalamudPlugin
         RestraintCommand.ReleaseAllBoundAnimationsForPanic();
         Framework.Update -= OnFrameworkUpdate;
         Framework.Update -= leashModel.Update;
+        Framework.Update -= leashHands.Update;
         ClientState.Login -= OnLogin;
         ClientState.Logout -= OnLogout;
         CatalogAutoSync.Dispose();
@@ -576,6 +582,8 @@ public sealed class Plugin : IDalamudPlugin
         OwnerStatusEstimates.Dispose();
         OwnerReceipts.Dispose();
         leashOffNotifier.Dispose();
+        // First, so nothing poses an object being removed.
+        renderPoseHook.Dispose();
         leashModel.Dispose();
         leashRenderer.Dispose();
         worldStrokes.Dispose();

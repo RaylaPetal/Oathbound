@@ -1379,6 +1379,13 @@ public class PluginConfig : IPluginConfiguration
     /// Experimental and needs Penumbra, so off until the viewer turns it on.
     public bool Show3DLeash { get; set; }
 
+    /// Whether this client shows an Owner's hand closed on the leash it holds.
+    public bool ClosedLeashHand { get; set; } = true;
+
+    /// Whether this client shows an Owner's arm reaching to clip a leash on, and a Sub leaning into a taut one.
+    public bool LeashReach { get; set; } = true;
+    public bool LeashLean { get; set; } = true;
+
     /// Leash lines, drawn restraints and cage bounds share one draw list, so this covers all three.
     public bool DrawOverGameUi { get; set; }
 

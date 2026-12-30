@@ -29,9 +29,9 @@ public static class LeashModelPose
     public const float CollapsedScale = 0.001f;
 
     /// `points` run from the leading end (rope-space z = 0) to the grip. Fills one world transform per rope bone
-    /// (mapping rope space to world) and, last, the handle's (mapping its loop to hang from `hand` to the grip).
+    /// (mapping rope space to world) and, last, the handle's (mapping its loop to run from `handleTop` to the grip).
     /// The mesh past the rope's length is gathered into the hand.
-    public static void Desired(ReadOnlySpan<Vector3> points, Vector3 hand, Span<BonePose> bones)
+    public static void Desired(ReadOnlySpan<Vector3> points, Vector3 handleTop, Span<BonePose> bones)
     {
         var count = points.Length;
         if (count < 2) throw new ArgumentException("A rope needs two points.", nameof(points));
@@ -70,13 +70,15 @@ public static class LeashModelPose
             gathered = true;
         }
 
-        bones[ropeBones] = Handle(hand, grip, points[count - 1] - points[count - 2]);
+        bones[ropeBones] = Handle(handleTop, grip, points[count - 1] - points[count - 2]);
     }
 
-    /// The handle loop hangs along its -Y from its origin; that goes to the hand, -Y toward the grip, and the loop's
-    /// plane along the pull. A rope held straight in the hand (the Line style) has no handle.
-    public static BonePose Handle(Vector3 hand, Vector3 grip, Vector3 pull)
+    /// The handle loop runs along its -Y from its origin; that goes to `top` (in the fist when the hand is closed, at
+    /// the hand when it hangs), -Y toward the grip, and the loop's plane along the pull. A rope held straight in the
+    /// hand (the Line style) has no handle.
+    public static BonePose Handle(Vector3 top, Vector3 grip, Vector3 pull)
     {
+        var hand = top;
         var down = grip - hand;
         if (down.LengthSquared() < 1e-6f) return new BonePose(hand, Quaternion.Identity, CollapsedScale);
         var up = -Vector3.Normalize(down);

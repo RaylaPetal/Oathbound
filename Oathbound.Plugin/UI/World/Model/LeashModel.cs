@@ -2,7 +2,6 @@ using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using Dalamud.Hooking;
 using Dalamud.Plugin.Services;
 using Oathbound.Plugin.Commands;
 using Oathbound.Plugin.Config;
@@ -15,9 +14,6 @@ namespace Oathbound.Plugin.UI;
 /// for the session and the overlay draws the leash as before.
 public sealed class LeashModel : IDisposable
 {
-    /// The call that renders posed characters, as Customize+ hooks it.
-    private const string RenderSignature = "E8 ?? ?? ?? ?? 48 81 C3 ?? ?? ?? ?? BF ?? ?? ?? ?? 33 ED";
-    private delegate nint RenderDelegate(nint a1, nint a2, nint a3, int a4);
     private const long PenumbraCheckMs = 1000;
 
     private readonly PluginConfig config;
@@ -26,24 +22,24 @@ public sealed class LeashModel : IDisposable
     private readonly LeashModelLooks looks;
     private readonly LeashModelActors actors;
     private readonly ConcurrentQueue<Guid> panicked = new();
-    private Hook<RenderDelegate>? hook;
-    private bool hookTried;
+    private readonly RenderPoseHook hook;
     private Dictionary<Guid, LeashModelSnapshot> building = new();
     private volatile IReadOnlyDictionary<Guid, LeashModelSnapshot> published = new Dictionary<Guid, LeashModelSnapshot>();
     /// Set from any thread; the framework thread acts on it.
     private volatile string? disabledReason;
     private bool cleanedUpAfterDisable;
-    private int frameworkThread = -1;
     private uint territory;
     private long penumbraCheckedAt;
     private bool penumbraUp;
     private bool active;
 
-    public LeashModel(PluginConfig config, PenumbraIpc penumbra, FollowCommand follow)
+    public LeashModel(PluginConfig config, PenumbraIpc penumbra, FollowCommand follow, RenderPoseHook hook)
     {
         this.config = config;
         this.penumbra = penumbra;
         this.follow = follow;
+        this.hook = hook;
+        hook.Subscribe(Pose, Disable);
         var files = new LeashModelFiles(Path.Combine(Plugin.PluginInterface.ConfigDirectory.FullName, "leash-model"));
         looks = new LeashModelLooks(penumbra, files);
         actors = new LeashModelActors(looks, penumbra);
@@ -77,7 +73,7 @@ public sealed class LeashModel : IDisposable
 
     public void Update(IFramework framework)
     {
-        frameworkThread = Environment.CurrentManagedThreadId;
+        hook.NoteFrameworkThread();
         try
         {
             while (panicked.TryDequeue(out var id)) actors.Remove(id);
@@ -111,7 +107,11 @@ public sealed class LeashModel : IDisposable
             }
             if (!penumbraUp) return;
 
-            if (!EnsureHook()) return;
+            if (!hook.Ensure(out var hookError))
+            {
+                Disable("this game version isn't supported yet", hookError);
+                return;
+            }
             active = true;
             actors.Update(published, now);
             if (actors.Fault is { } fault) Disable(fault, null);
@@ -122,40 +122,10 @@ public sealed class LeashModel : IDisposable
         }
     }
 
-    private bool EnsureHook()
+    /// From the render hook.
+    private void Pose()
     {
-        if (hook is not null) return true;
-        if (hookTried) return false;
-        hookTried = true;
-        try
-        {
-            hook = ECommons.DalamudServices.Svc.Hook.HookFromSignature<RenderDelegate>(RenderSignature, RenderDetour);
-            hook.Enable();
-            return true;
-        }
-        catch (Exception ex)
-        {
-            Disable("this game version isn't supported yet", ex);
-            return false;
-        }
-    }
-
-    private nint RenderDetour(nint a1, nint a2, nint a3, int a4)
-    {
-        try
-        {
-            if (active && disabledReason is null)
-            {
-                // Objects and poses are only safe to touch from the game's main thread.
-                if (Environment.CurrentManagedThreadId == frameworkThread) actors.Pose(published);
-                else Disable("posing ran off the game's main thread", null);
-            }
-        }
-        catch (Exception ex)
-        {
-            Disable("posing the leash failed", ex);
-        }
-        return hook!.Original(a1, a2, a3, a4);
+        if (active && disabledReason is null) actors.Pose(published);
     }
 
     private void Disable(string reason, Exception? ex)
@@ -174,12 +144,11 @@ public sealed class LeashModel : IDisposable
         looks.Clear();
     }
 
-    /// Hook first, so nothing poses an object being removed; then the objects; then the files they were shown with.
+    /// The plugin disposes the render hook before this, so nothing poses an object being removed.
     public void Dispose()
     {
         follow.LeashEnded -= OnLeashEnded;
         active = false;
-        hook?.Dispose();
         actors.Dispose();
         looks.Dispose();
     }

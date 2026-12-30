@@ -26,7 +26,9 @@ public static class MtrlWriter
     private static readonly byte[] TableFlags = [0x34, 0x05, 0x00, 0x00];
 
     /// `color` is the surface's sRGB colour.
-    public static byte[] Write(Vector3 color, float roughness, float metalness, string normal, string mask, string index)
+    /// `from` supplies the shader's own settings; without it the material runs on the shader's defaults.
+    public static byte[] Write(Vector3 color, float roughness, float metalness, string normal, string mask, string index,
+        MtrlBase? from = null)
     {
         var strings = new MemoryStream();
         var textureOffsets = new List<ushort>();
@@ -50,15 +52,18 @@ public static class MtrlWriter
         b.Write(strings.ToArray());
         b.Write(TableFlags);
         b.Write(table.ToArray());
-        b.Write((ushort)0); // shader values size
-        b.Write((ushort)0); // shader keys
-        b.Write((ushort)0); // constants
+        b.Write((ushort)(from?.Values.Length ?? 0));
+        b.Write((ushort)((from?.Keys.Length ?? 0) / MtrlBase.EntrySize));
+        b.Write((ushort)((from?.Constants.Length ?? 0) / MtrlBase.EntrySize));
         b.Write((ushort)3); // samplers
-        b.Write((ushort)0); b.Write((ushort)0); // material flags
+        b.Write(from?.Flags ?? 0u);
+        if (from is not null) { b.Write(from.Keys); b.Write(from.Constants); }
         foreach (var (id, texture) in new[] { (SamplerNormal, (byte)0), (SamplerMask, (byte)1), (SamplerIndex, (byte)2) })
         {
-            b.Write(id); b.Write(SamplerFlags); b.Write(texture); b.Write(new byte[3]);
+            var flags = from is not null && from.SamplerFlags.TryGetValue(id, out var own) ? own : SamplerFlags;
+            b.Write(id); b.Write(flags); b.Write(texture); b.Write(new byte[3]);
         }
+        if (from is not null) b.Write(from.Values);
 
         var file = new MemoryStream();
         var w = new BinaryWriter(file);
@@ -97,6 +102,73 @@ public static class MtrlWriter
         strings.WriteByte(0);
         return offset;
     }
+}
+
+/// What a material of the game's own tells its shader: flags, shader keys, constants and how each texture is sampled.
+/// Taken from a metal accessory so a generated material is shaded the way the game's metal is.
+public sealed class MtrlBase
+{
+    public const int EntrySize = 8;
+    private const int SamplerSize = 12;
+    private const string ShaderPackage = "character.shpk";
+
+    public uint Flags { get; private init; }
+    public byte[] Keys { get; private init; } = [];
+    public byte[] Constants { get; private init; } = [];
+    public byte[] Values { get; private set; } = [];
+    public Dictionary<uint, uint> SamplerFlags { get; } = new();
+
+    /// Null unless the file is a material for the shader the generated ones use, laid out as expected.
+    public static MtrlBase? TryRead(byte[] data)
+    {
+        try
+        {
+            var r = new BinaryReader(new MemoryStream(data));
+            if (r.ReadUInt32() != MtrlWriter.Version) return null;
+            r.ReadUInt16(); // file size
+            var tableSize = r.ReadUInt16();
+            var stringsSize = r.ReadUInt16();
+            var shaderOffset = r.ReadUInt16();
+            int textures = r.ReadByte(), uvSets = r.ReadByte(), colorSets = r.ReadByte(), extraSize = r.ReadByte();
+            r.ReadBytes(4 * (textures + uvSets + colorSets));
+            var strings = r.ReadBytes(stringsSize);
+            var end = Array.IndexOf(strings, (byte)0, shaderOffset);
+            if (end < 0 || Encoding.ASCII.GetString(strings, shaderOffset, end - shaderOffset) != ShaderPackage) return null;
+            r.ReadBytes(extraSize + tableSize);
+            var valuesSize = r.ReadUInt16();
+            var keys = r.ReadUInt16();
+            var constants = r.ReadUInt16();
+            var samplers = r.ReadUInt16();
+            var result = new MtrlBase
+            {
+                Flags = r.ReadUInt32(),
+                Keys = r.ReadBytes(keys * EntrySize),
+                Constants = r.ReadBytes(constants * EntrySize),
+            };
+            for (var i = 0; i < samplers; i++)
+            {
+                var id = r.ReadUInt32();
+                result.SamplerFlags[id] = r.ReadUInt32();
+                r.ReadBytes(SamplerSize - 8);
+            }
+            var values = r.ReadBytes(valuesSize);
+            if (values.Length != valuesSize || valuesSize % 4 != 0) return null;
+            // Every constant must point inside the values it came with.
+            for (var i = 0; i < constants; i++)
+            {
+                var offset = BitConverter.ToUInt16(result.Constants, i * EntrySize + 4);
+                var size = BitConverter.ToUInt16(result.Constants, i * EntrySize + 6);
+                if (offset + size > valuesSize) return null;
+            }
+            result.Values = values;
+            return result;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or IndexOutOfRangeException)
+        {
+            return null;
+        }
+    }
+
 }
 
 /// Writes an uncompressed B8G8R8A8 `.tex` of one flat colour.

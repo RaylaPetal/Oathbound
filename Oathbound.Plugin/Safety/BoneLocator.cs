@@ -36,6 +36,19 @@ public static unsafe class BoneLocator
     public static readonly ArmBones LeftArm = new("j_ude_b_l", "j_te_l");
     public static readonly ArmBones RightArm = new("j_ude_b_r", RightHand);
 
+    public const string LeftUpperArm = "j_ude_a_l";
+    /// From the waist up to the neck.
+    public static readonly string[] Spine = [LowerSpine, "j_sebo_b", UpperChest, Neck];
+
+    /// A finger's two joints: the knuckle, then the joint past it.
+    public readonly record struct FingerBones(string Knuckle, string Middle);
+    /// Thumb first, then index to little.
+    public static readonly FingerBones[] RightFingers =
+    [
+        new("j_oya_a_r", "j_oya_b_r"), new("j_hito_a_r", "j_hito_b_r"), new("j_naka_a_r", "j_naka_b_r"),
+        new("j_kusu_a_r", "j_kusu_b_r"), new("j_ko_a_r", "j_ko_b_r"),
+    ];
+
     /// Keyed by pointer; a reused address could map to another skeleton, so every hit is re-checked by name.
     private static readonly Dictionary<(nint Skeleton, string Bone), int> IndexCache = new();
     private static readonly Dictionary<(nint Skeleton, string Pattern), string?> NameCache = new();
@@ -67,10 +80,11 @@ public static unsafe class BoneLocator
     }
 
     /// One walk to the character's pose, so several bones can be read from it. Only valid for the current frame.
-    public static bool TryGetPose(ICharacter character, out Pose pose)
+    public static bool TryGetPose(ICharacter character, out Pose pose) => TryGetPose((Character*)character.Address, out pose);
+
+    internal static bool TryGetPose(Character* native, out Pose pose)
     {
         pose = default;
-        var native = (Character*)character.Address;
         if (native == null || native->DrawObject == null) return false;
         if (native->DrawObject->GetObjectType() != ObjectType.CharacterBase) return false;
         var characterBase = (CharacterBase*)native->DrawObject;
@@ -96,6 +110,12 @@ public static unsafe class BoneLocator
             this.skeleton = skeleton;
             this.pose = pose;
         }
+
+        internal hkaPose* Havok => pose;
+        internal Skeleton* Root => skeleton;
+
+        /// The character's overall size: model-space lengths times this are world lengths.
+        public float Scale => skeleton == null ? 1f : skeleton->Transform.Scale.Y;
 
         /// The first body bone whose name contains `part` and ends with `suffix`: body mods name extra bones differently.
         public string? FindBone(string part, string suffix)

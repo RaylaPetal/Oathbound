@@ -74,6 +74,29 @@ public sealed partial class ModuleWindow
                     config.Save();
                 }
             }),
+            new("Poses", "Shows the Owner's hand closed around the leash, their arm reaching to clip it on when they stand close, and the Sub leaning when it pulls. Only on your screen: nothing is sent, and nobody is moved or turned.", _ =>
+            {
+                using var disabled = ImRaii.Disabled(!shown);
+                var closed = config.ClosedLeashHand;
+                if (ImGui.Checkbox("Closed hand on the leash", ref closed))
+                {
+                    config.ClosedLeashHand = closed;
+                    config.Save();
+                }
+                var reach = config.LeashReach;
+                if (ImGui.Checkbox("Reach to clip the leash on", ref reach))
+                {
+                    config.LeashReach = reach;
+                    config.Save();
+                }
+                var lean = config.LeashLean;
+                if (ImGui.Checkbox("Lean when the leash pulls", ref lean))
+                {
+                    config.LeashLean = lean;
+                    config.Save();
+                }
+                Status.Line(plugin.LeashPoser.Status);
+            }),
             new("Style", "A chain held by a handle, or a plain line. Only changes what you see.", width =>
             {
                 using var disabled = ImRaii.Disabled(!shown);
@@ -319,6 +342,30 @@ public sealed partial class ModuleWindow
         ImGui.SliderFloat("Plug depth##debugFit", ref tuning.PlugDepth, 0f, 1.5f, "%.3f");
         ImGui.SetNextItemWidth(Scaled(200));
         ImGui.SliderFloat("Plug drop##debugFit", ref tuning.PlugDrop, -0.3f, 0.4f, "%.3f");
+
+        var fistTuning = plugin.LeashPoser.Tuning;
+        var bodyTuning = plugin.LeashPoser.Body;
+        IconGlyph.WrappedDisabled($"Characters posed last frame: {plugin.LeashPoser.Count}");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Lean##debugBody", ref bodyTuning.MaxLean, 0f, 40f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Head back##debugBody", ref bodyTuning.HeadBack, 0f, 1f, "%.2f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Reach stop##debugBody", ref bodyTuning.ReachStop, 0f, 0.3f, "%.2f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Knuckle curl##debugFist", ref fistTuning.KnuckleCurl, -120f, 120f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Middle curl##debugFist", ref fistTuning.MiddleCurl, -140f, 140f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Thumb roll##debugFist", ref fistTuning.ThumbRoll, -90f, 90f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Thumb in##debugFist", ref fistTuning.ThumbIn, -90f, 90f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Thumb bend##debugFist", ref fistTuning.ThumbBend, -120f, 120f, "%.0f deg");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Grip along##debugFist", ref fistTuning.GripAlong, 0f, 1.5f, "%.2f");
+        ImGui.SetNextItemWidth(Scaled(200));
+        ImGui.SliderFloat("Grip out##debugFist", ref fistTuning.GripOut, -0.5f, 1f, "%.2f");
 
         var look = renderer.DebugLook;
         if (LeashPickerWindow.TypeRadios("debugLeashType", look.Type) is { } picked)

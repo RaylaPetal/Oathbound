@@ -9,12 +9,19 @@ public sealed record ChangelogEntry(string Version, string Date, string Title, C
 public static class Changelog
 {
     public static readonly ChangelogEntry Latest =
-        new("0.3.8.3", "2026-12-23", "Moodles that stay through teleports",
+        new("0.3.9.0", "2026-12-30", "A hand on the leash",
         [
-            new("Fixed",
+            new("New",
             [
-                "Moodles your Owner wrote for you in the Moodles tab no longer disappear when you teleport or enter a house. Oathbound puts them back after the loading screen with the time they had left.",
-                "Every moodle Oathbound put on you is now watched for a little longer after each loading screen, so one Moodles drops a few seconds late still comes back.",
+                "The Owner's hand now closes around the leash's handle, and the handle hangs from the fist instead of under an open hand.",
+                "When you leash or unleash a Sub you're standing next to, your free hand reaches to where the leash attaches and carries its end there, or away.",
+                "A Sub on a taut collar or nipple-chain leash leans a little toward their Owner.",
+                "Each of the three has its own switch under Leash line > Poses in the Follow / Leash module. They only change how the two of you are drawn on your own screens: nothing is sent, and nobody is moved or turned.",
+            ]),
+            new("Changed",
+            [
+                "Chain links are smaller.",
+                "3D leash (experimental): it now has a leather strap, a ring and a clip at the Sub's end, rounder links, and metal shaded like the game's own.",
             ]),
         ]);
 }
